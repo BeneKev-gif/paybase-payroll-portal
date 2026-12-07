@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "paybase-payroll-portal",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+    "binding": "ASSETS"
+  },
+  // Postgres hosted in London (Neon or Supabase, AWS eu-west-2), reached through Hyperdrive.
+  // Replace the id after: npx wrangler hyperdrive create paybase-db --connection-string="postgres://..."
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "REPLACE_WITH_HYPERDRIVE_ID",
+      "localConnectionString": "postgres://paybase:paybase@localhost:5432/paybase"
+    }
+  ],
+  // Run the Worker next to the database (multiple queries per request).
+  "placement": { "region": "aws:eu-west-2" },
+  // EU-jurisdiction bucket: npx wrangler r2 bucket create paybase-files --jurisdiction eu
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "paybase-files", "jurisdiction": "eu" }
+  ],
+  "observability": { "enabled": true }
+  // SESSION_SECRET is a secret: npx wrangler secret put SESSION_SECRET (local: .dev.vars)
+}

@@ -1,0 +1,55 @@
+import { round2 } from "./money";
+import type { ClientConfig, PayElement, PayLine, SageLine } from "./types";
+import { PAY_ELEMENTS } from "./types";
+
+/**
+ * Builds Sage 50 Payroll "import payments" lines: Employee Reference, Payment Reference, Hours, Rate.
+ * Hours-based elements go in as hours x rate; amounts go in as 1.00 x amount (the bureau's existing convention).
+ * Money is rounded to pence once, here.
+ */
+export function buildSageLines(lines: PayLine[], config: ClientConfig): SageLine[] {
+  const out: SageLine[] = [];
+  for (const l of lines) {
+    const refs = config.paymentRefs[l.site] ?? {};
+    const push = (element: PayElement, hours: number, rate: number) => {
+      const paymentRef = refs[element];
+      if (!paymentRef || !hours || !rate) return; // unmapped elements are reported as blockers by runChecks
+      out.push({ employeeRef: l.employeeRef, paymentRef, hours: round2(hours), rate: round2(rate), element, site: l.site });
+    };
+    push("basicHours", l.basicHours, l.basicRate);
+    push("overtimeHours", l.overtimeHours, l.overtimeRate);
+    push("holidayHours", l.holidayHours, l.holidayRate);
+    push("tronc", 1, l.tronc);
+    push("tips", 1, l.tips);
+    push("bonus", 1, l.bonus);
+    push("ssp", 1, l.ssp);
+  }
+  const num = (r: string) => (/^\d+$/.test(r) ? Number(r) : NaN);
+  return out.sort((a, b) => (num(a.employeeRef) - num(b.employeeRef)) || a.employeeRef.localeCompare(b.employeeRef) || a.paymentRef - b.paymentRef);
+}
+
+export function sageTotal(lines: SageLine[]) {
+  return round2(lines.reduce((a, l) => a + round2(l.hours * l.rate), 0));
+}
+
+/** CSV text for Sage. Plain numbers by default; optional legacy "£" formatting. Use CRLF as Windows tools expect. */
+export function sageCsv(lines: SageLine[], opts: { poundSign?: boolean } = {}): string {
+  const fmtRate = (n: number) => opts.poundSign ? `"£${n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}"` : n.toFixed(2);
+  const rows = ["Employee Reference,Payment Reference,Hours,Rate", ...lines.map((l) => `${l.employeeRef},${l.paymentRef},${l.hours.toFixed(2)},${fmtRate(l.rate)}`)];
+  return rows.join("\r\n") + "\r\n";
+}
+
+export const elementLabel = (e: PayElement) => PAY_ELEMENTS.find((p) => p.key === e)?.label ?? e;
+
+/** Parses an existing Sage payment import (used to compare against what staff produced by hand). */
+export function parseSageCsv(text: string): Omit<SageLine, "element" | "site">[] {
+  const rows = text.split(/\r?\n/).filter((r) => r.trim()).slice(1);
+  return rows.map((r) => {
+    const cells: string[] = [];
+    let cur = "", q = false;
+    for (const ch of r) { if (ch === '"') q = !q; else if (ch === "," && !q) { cells.push(cur); cur = ""; } else cur += ch; }
+    cells.push(cur);
+    const n = (s: string) => Number(s.replace(/[^0-9.-]/g, ""));
+    return { employeeRef: cells[0].trim(), paymentRef: n(cells[1]), hours: round2(n(cells[2])), rate: round2(n(cells[3])) };
+  });
+}
