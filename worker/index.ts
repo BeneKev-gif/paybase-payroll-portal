@@ -9,8 +9,8 @@ import { clients, users, employees, payRuns, issues, messages, documents, invoic
 import { canAccessClient, endSession, requireStaff, requireUser, startSession, verifyPassword, type SessionUser } from "./auth";
 import type { AppEnv } from "./types";
 import {
-  applyMapping, runChecks, totals, buildSageLines, sageCsv, sageTotal, parseBankFile, checkBankFile,
-  evaluateChecklist, CHECKLIST_V6, round2, type Employee, type ClientConfig, type Sheet,
+  applyMapping, runChecks, totals, buildSageLines, sageCsv, sageTotal, checkBankFile,
+  evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, reconcile, type Employee, type ClientConfig, type Sheet, type PaymentSummaryRow,
 } from "../src/engine";
 
 const app = new Hono<AppEnv>();
@@ -120,12 +120,43 @@ app.post("/api/clients/:id/employees/import", requireStaff, async (c) => {
   const db = c.get("db");
   let created = 0, updated = 0;
   for (const r of rows) {
-    const values = { ...r, clientId, niNumber: r.niNumber?.replace(/\s/g, "").toUpperCase() || null, sortCode: r.sortCode?.replace(/\D/g, "") || null, accountNumber: r.accountNumber?.replace(/\D/g, "") || null, bankVerifiedBy: r.sortCode ? c.get("user").name : null, updatedAt: new Date() };
+    // Only fields present in the upload are written, so a file without bank columns never clears stored bank details.
+    const values = {
+      ...r, clientId, updatedAt: new Date(),
+      ...(r.niNumber !== undefined && { niNumber: r.niNumber?.replace(/\s/g, "").toUpperCase() || null }),
+      ...(r.sortCode !== undefined && { sortCode: r.sortCode?.replace(/\D/g, "") || null, bankVerifiedBy: r.sortCode ? c.get("user").name : null }),
+      ...(r.accountNumber !== undefined && { accountNumber: r.accountNumber?.replace(/\D/g, "") || null }),
+    };
     const [existing] = await db.select({ id: employees.id }).from(employees).where(and(eq(employees.clientId, clientId), eq(employees.employeeRef, r.employeeRef)));
     if (existing) { await db.update(employees).set(values).where(eq(employees.id, existing.id)); updated++; }
     else { await db.insert(employees).values(values); created++; }
   }
   await audit(c, "Employees imported", { clientId }, { created, updated });
+  return c.json({ created, updated });
+});
+
+/**
+ * Import from Sage's "Employee Details - Personal" report (parsed in the browser). Sage is the record for date of birth,
+ * NI number and start date, so only those are updated. Bank details and holiday balances are never touched here.
+ */
+const sageEmployeeInput = z.object({
+  employeeRef: z.string().min(1), forename: z.string(), surname: z.string(),
+  dateOfBirth: z.string().nullable(), niNumber: z.string().nullable(), startDate: z.string().nullable(),
+  niCategory: z.string().nullable().optional(), taxCode: z.string().nullable().optional(), payFrequency: z.string().nullable().optional(), payMethod: z.string().nullable().optional(),
+});
+app.post("/api/clients/:id/employees/import-sage", requireStaff, async (c) => {
+  const clientId = c.req.param("id")!;
+  const rows = z.array(sageEmployeeInput).max(5000).parse(await c.req.json());
+  const db = c.get("db");
+  let created = 0, updated = 0;
+  for (const r of rows) {
+    const [existing] = await db.select().from(employees).where(and(eq(employees.clientId, clientId), eq(employees.employeeRef, r.employeeRef)));
+    const sageDetails = Object.fromEntries(Object.entries({ niCategory: r.niCategory, payFrequency: r.payFrequency, payMethod: r.payMethod }).filter(([, v]) => v)) as Record<string, string>;
+    const values = { dateOfBirth: r.dateOfBirth, niNumber: r.niNumber, startDate: r.startDate, updatedAt: new Date() };
+    if (existing) { await db.update(employees).set({ ...values, details: { ...(existing.details ?? {}), ...sageDetails } }).where(eq(employees.id, existing.id)); updated++; }
+    else { await db.insert(employees).values({ ...values, clientId, employeeRef: r.employeeRef, forename: r.forename || "?", surname: r.surname || "?", details: sageDetails }); created++; }
+  }
+  await audit(c, "Employees updated from Sage Employee Details report", { clientId }, { created, updated });
   return c.json({ created, updated });
 });
 
@@ -268,7 +299,18 @@ app.get("/api/runs/:id/sage.csv", requireStaff, async (c) => {
   return new Response(sageCsv(sage, { poundSign: cl.config.sageRateWithPoundSign }), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` } });
 });
 
-/** Staff enter Sage output figures and upload the bank file; the portal reconciles them. */
+/** Re-runs the employee-by-employee tie-out from what is stored: approved lines, Sage summary, latest bank file. */
+async function refreshReconciliation(c: any, run: typeof payRuns.$inferSelect, summary: PaymentSummaryRow[] | null) {
+  if (!summary?.length || !run.lines) return null;
+  const db = c.get("db");
+  const [bankDoc] = await db.select().from(documents).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "bank_file"))).orderBy(desc(documents.createdAt)).limit(1);
+  const obj = bankDoc ? await c.env.FILES.get(bankDoc.storageKey) : null;
+  const bank = obj ? parseAnyBankCsv(await obj.text()) : null;
+  const emps = await db.select().from(employees).where(eq(employees.clientId, run.clientId));
+  return reconcile({ approvedLines: run.lines, summary, bank, employees: emps as Employee[] });
+}
+
+/** Staff upload the bank file (either layout) and, if needed, override net pay and pension; the portal reconciles them. */
 app.post("/api/runs/:id/outputs", requireStaff, async (c) => {
   const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
@@ -279,16 +321,41 @@ app.post("/api/runs/:id/outputs", requireStaff, async (c) => {
   let bankCheck = run.bankCheck, matches = run.bankFileMatchesNet;
   if (bank) {
     const text = await bank.text();
-    const parsed = parseBankFile(text);
+    let parsed;
+    try { parsed = parseAnyBankCsv(text); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
     bankCheck = checkBankFile(parsed, { netPay, employees: run.totals?.employees });
     matches = netPay !== undefined && parsed.total === netPay;
     const key = `${run.clientId}/${run.id}/bank-${Date.now()}.csv`;
     await c.env.FILES.put(key, text);
     await c.get("db").insert(documents).values({ clientId: run.clientId, payRunId: run.id, name: bank.name, kind: "bank_file", storageKey: key, visibleToClient: false, uploadedBy: c.get("user").name });
   }
-  await c.get("db").update(payRuns).set({ netPay: netPay?.toFixed(2) ?? null, pensionTotal: pension?.toFixed(2) ?? run.pensionTotal, bankCheck, bankFileMatchesNet: matches, updatedAt: new Date() }).where(eq(payRuns.id, run.id));
+  const reconciliation = await refreshReconciliation(c, run, run.sageSummary);
+  await c.get("db").update(payRuns).set({ netPay: netPay?.toFixed(2) ?? null, pensionTotal: pension?.toFixed(2) ?? run.pensionTotal, bankCheck, bankFileMatchesNet: matches, reconciliation: reconciliation ?? run.reconciliation, updatedAt: new Date() }).where(eq(payRuns.id, run.id));
   await audit(c, "Sage outputs recorded", { clientId: run.clientId, payRunId: run.id }, { netPay, pension, bankFile: bank?.name, bankCheck });
-  return c.json({ bankCheck, matches });
+  return c.json({ bankCheck, matches, reconciliation });
+});
+
+/** Sage Payment Summary (Part 1, optionally merged with Part 2), parsed in the browser. Fills net pay and pension. */
+const summaryRow = z.object({
+  employeeRef: z.string(), name: z.string(), gross: z.number(), paye: z.number(), employeeNic: z.number(), employeePension: z.number(),
+  studentLoan: z.number(), ssp: z.number(), net: z.number(),
+  niableEarnings: z.number().optional(), employerNic: z.number().optional(), employerPension: z.number().optional(), taxCode: z.string().optional(), niCategory: z.string().optional(),
+});
+app.post("/api/runs/:id/sage-summary", requireStaff, async (c) => {
+  const run = await loadRun(c, c.req.param("id")!);
+  if (!run) return c.json({ error: "Not found" }, 404);
+  if (!run.lines) return c.json({ error: "Upload and approve the client's data first" }, 400);
+  const body = z.object({ rows: z.array(summaryRow).min(1).max(5000), fileName: z.string().max(200).optional() }).parse(await c.req.json());
+  const summary = body.rows;
+  const net = round2(summary.reduce((a, r) => a + r.net, 0));
+  const pension = round2(summary.reduce((a, r) => a + r.employeePension + (r.employerPension ?? 0), 0));
+  const reconciliation = await refreshReconciliation(c, run, summary);
+  let bankCheck = run.bankCheck, matches = run.bankFileMatchesNet;
+  if (reconciliation?.totals.bankTotal !== null && reconciliation?.totals.bankTotal !== undefined) matches = reconciliation.totals.bankTotal === net;
+  await c.get("db").update(payRuns).set({ sageSummary: summary, reconciliation, netPay: net.toFixed(2), pensionTotal: pension.toFixed(2), bankCheck, bankFileMatchesNet: matches, updatedAt: new Date() }).where(eq(payRuns.id, run.id));
+  const problems = reconciliation?.rows.filter((r) => r.statuses[0] !== "ok").length ?? 0;
+  await audit(c, "Sage payment summary uploaded", { clientId: run.clientId, payRunId: run.id }, { file: body.fileName, employees: summary.length, net, pension, problems });
+  return c.json({ reconciliation, netPay: net, pensionTotal: pension });
 });
 
 app.post("/api/runs/:id/send-for-approval", requireStaff, async (c) => {
@@ -345,6 +412,11 @@ async function checklistFor(c: any, run: typeof payRuns.$inferSelect) {
     starters: iss.filter((i: any) => i.code === "NOT_IN_MASTER").length,
     sageFileProduced: !!run.sageFileAt,
     inputReconciled: !!run.sageFileAt,
+    sageReconciliation: run.reconciliation ? {
+      employees: run.reconciliation.rows.length,
+      grossDiffs: run.reconciliation.rows.filter((r) => r.statuses.some((s) => s === "gross_differs" || s === "not_in_sage" || s === "not_in_approved")).length,
+      netDiffs: run.reconciliation.rows.filter((r) => r.statuses.some((s) => s === "net_differs" || s === "no_bank_payment")).length + run.reconciliation.unmatchedBankPayments.length,
+    } : null,
     statutoryPayments: `SSP £${round2(ssp).toFixed(2)}`,
     clientApproved: !!run.clientApprovedAt,
     bankFileUploaded: !!run.bankCheck,

@@ -13,8 +13,9 @@ export interface CheckContext {
 
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]/g, "");
 
+/** Gross for one row, rounding each payment to the penny first, as Sage does (verified against WK35 payment summary). */
 export function lineGross(l: PayLine) {
-  return round2(l.basicHours * l.basicRate + l.overtimeHours * l.overtimeRate + l.holidayHours * l.holidayRate + l.tronc + l.tips + l.bonus + l.ssp);
+  return round2(round2(l.basicHours * l.basicRate) + round2(l.overtimeHours * l.overtimeRate) + round2(l.holidayHours * l.holidayRate) + l.tronc + l.tips + l.bonus + l.ssp);
 }
 
 export function totals(lines: PayLine[], clientStatedGross: number | null = null): RunTotals {
@@ -87,7 +88,12 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
       const fileName = norm(first.forename) + "|" + norm(first.surname);
       const swapped = norm(first.surname) + "|" + norm(first.forename);
       const masterName = norm(emp.forename) + "|" + norm(emp.surname);
-      if (first.forename && first.surname && fileName !== masterName) {
+      // Middle and second surnames differ between client sheets and Sage (e.g. "Alba Vazquez" vs "Alba Vazquez Rivas").
+      // If every name the client used appears in the payroll record, treat it as the same person.
+      const toks = (s: string) => s.split(/[\s-]+/).map(norm).filter(Boolean);
+      const fileToks = toks(`${first.forename} ${first.surname}`), masterToks = new Set(toks(`${emp.forename} ${emp.surname}`));
+      const subset = fileToks.length > 0 && fileToks.every((t) => masterToks.has(t));
+      if (first.forename && first.surname && fileName !== masterName && (!subset || swapped === masterName)) {
         issues.push({ code: swapped === masterName ? "NAME_SWAPPED" : "NAME_MISMATCH", severity: swapped === masterName ? "info" : "warning", clearableBy: "client",
           employeeRef: ref, rowNumbers: rows,
           title: swapped === masterName ? `Forename and surname swapped for ${ref}` : `Name differs from payroll record for ${ref}`,

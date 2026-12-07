@@ -86,7 +86,7 @@ function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
       <div className="flex items-center justify-between gap-3">
         <input className="input max-w-xs" placeholder="Search employees" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="text-sm text-slate-500">{rows.length} employees · {rows.filter((r) => missing(r).length).length} with missing details</div>
-        {staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import from client template</button>}
+        {staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button>}
       </div>
       {importing && <EmployeeImport clientId={clientId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       <div className="card overflow-x-auto">

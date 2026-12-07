@@ -15,6 +15,13 @@
       "when": 1796660225679,
       "tag": "0001_thick_doctor_faustus",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796660859302,
+      "tag": "0002_right_hex",
+      "breakpoints": true
     }
   ]
 }

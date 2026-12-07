@@ -5,6 +5,8 @@ import { useSession } from "../session";
 import { Empty, ReasonModal, Severity, Stat, StatusPill, Stepper, Tabs } from "../components/ui";
 import { UploadPanel } from "../components/Upload";
 import { Messages } from "../components/Messages";
+import { readWorkbook } from "../components/sheet";
+import { mergePaymentSummaryPart2, parsePaymentSummaryPart1 } from "../../engine/sageReports";
 
 type TabKey = "issues" | "data" | "checklist" | "documents" | "messages" | "audit";
 
@@ -176,11 +178,38 @@ function Checklist({ run, reload }: { run: any; reload: () => void }) {
   const [net, setNet] = useState(run.netPay ?? "");
   const [pension, setPension] = useState(run.pensionTotal ?? "");
   const [bank, setBank] = useState<File | null>(null);
+  const [part1, setPart1] = useState<File | null>(null);
+  const [part2, setPart2] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
   const load = () => api(`/runs/${run.id}/checklist`).then(setItems);
-  useEffect(() => { load(); }, [run.id, run.status, run.netPay, run.bankCheck]);
+  useEffect(() => { load(); }, [run.id, run.status, run.netPay, run.bankCheck, run.reconciliation]);
+  async function saveOutputs() {
+    setBusy(true); setMsg("");
+    try {
+      if (part1) {
+        const rows1 = parsePaymentSummaryPart1((await readWorkbook(part1)).sheets[0].data);
+        const merged = part2 ? mergePaymentSummaryPart2(rows1, (await readWorkbook(part2)).sheets[0].data) : { rows: rows1, unmatched: [] };
+        if (merged.unmatched.length) setMsg(`Part 2 has employees not in Part 1: ${merged.unmatched.join(", ")}`);
+        await api(`/runs/${run.id}/sage-summary`, { json: { rows: merged.rows, fileName: part1.name } });
+      }
+      if (bank || net !== (run.netPay ?? "") || pension !== (run.pensionTotal ?? "")) {
+        const fd = new FormData();
+        if (!part1 && net) fd.append("netPay", String(net));
+        if (!part1 && pension) fd.append("pensionTotal", String(pension));
+        if (bank) fd.append("bankFile", bank);
+        const r = await fetch(`/api/runs/${run.id}/outputs`, { method: "POST", body: fd });
+        if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "Upload failed");
+      }
+      setPart1(null); setPart2(null); setBank(null);
+      reload(); load();
+    } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  }
   const sections = [...new Set(items.map((i) => i.section))];
   const done = items.filter((i) => i.done).length;
   return (
+    <div className="space-y-6">
+    {run.reconciliation && <ReconciliationTable recon={run.reconciliation} />}
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
         <div className="flex items-center justify-between">
@@ -208,14 +237,19 @@ function Checklist({ run, reload }: { run: any; reload: () => void }) {
       <div className="space-y-4">
         <div className="card space-y-3 p-5">
           <h3 className="font-semibold">Sage outputs</h3>
-          <p className="text-xs text-slate-500">After running the payroll in Sage, record the figures and upload the bank file. The portal reconciles them.</p>
-          <div><label className="label">Net pay from Sage</label><input className="input" value={net} onChange={(e) => setNet(e.target.value)} inputMode="decimal" /></div>
-          <div><label className="label">Pension total</label><input className="input" value={pension} onChange={(e) => setPension(e.target.value)} inputMode="decimal" /></div>
-          <div><label className="label">Bank payment file (CSV)</label><input type="file" accept=".csv,.txt" className="text-sm" onChange={(e) => setBank(e.target.files?.[0] ?? null)} /></div>
-          <button className="btn-primary w-full" onClick={async () => {
-            const fd = new FormData(); if (net) fd.append("netPay", String(net)); if (pension) fd.append("pensionTotal", String(pension)); if (bank) fd.append("bankFile", bank);
-            await fetch(`/api/runs/${run.id}/outputs`, { method: "POST", body: fd }); reload(); load();
-          }}>Save and reconcile</button>
+          <p className="text-xs text-slate-500">After running the payroll in Sage, upload its reports straight from Sage (not re-saved in Excel). The portal fills net pay and pension and ties every employee from the approved data to Sage to the bank file.</p>
+          <div><label className="label">Payment Summary Part 1 (xlsx)</label><input type="file" accept=".xlsx,.csv" className="text-sm" onChange={(e) => setPart1(e.target.files?.[0] ?? null)} /></div>
+          <div><label className="label">Payment Summary Part 2 (optional, adds employer NI and pension)</label><input type="file" accept=".xlsx,.csv" className="text-sm" onChange={(e) => setPart2(e.target.files?.[0] ?? null)} /></div>
+          <div><label className="label">Bank payment file (CSV, either layout)</label><input type="file" accept=".csv,.txt" className="text-sm" onChange={(e) => setBank(e.target.files?.[0] ?? null)} /></div>
+          <details className="text-sm">
+            <summary className="cursor-pointer text-xs text-slate-500">Enter net pay and pension by hand instead</summary>
+            <div className="mt-2 space-y-2">
+              <div><label className="label">Net pay from Sage</label><input className="input" value={net} onChange={(e) => setNet(e.target.value)} inputMode="decimal" /></div>
+              <div><label className="label">Pension total</label><input className="input" value={pension} onChange={(e) => setPension(e.target.value)} inputMode="decimal" /></div>
+            </div>
+          </details>
+          <button className="btn-primary w-full" disabled={busy} onClick={saveOutputs}>{busy ? "Reconciling…" : "Save and reconcile"}</button>
+          {msg && <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{msg}</div>}
           {run.bankCheck && (
             <ul className="space-y-1.5 pt-2">
               {run.bankCheck.map((b: any, k: number) => <li key={k} className={`rounded-lg px-3 py-2 text-xs ${b.level === "ok" ? "bg-emerald-50 text-emerald-800" : b.level === "warning" ? "bg-amber-50 text-amber-800" : "bg-rose-50 text-rose-800"}`}>{b.level === "ok" ? "✓ " : "⚠ "}{b.message}</li>)}
@@ -229,9 +263,59 @@ function Checklist({ run, reload }: { run: any; reload: () => void }) {
             <dt className="text-slate-500">Net pay</dt><dd className="text-right">{gbp(run.netPay)}</dd>
             <dt className="text-slate-500">Pension</dt><dd className="text-right">{gbp(run.pensionTotal)}</dd>
             <dt className="text-slate-500">Employees</dt><dd className="text-right">{run.totals?.employees}</dd>
+            {run.reconciliation && <>
+              <dt className="text-slate-500">PAYE</dt><dd className="text-right">{gbp(run.reconciliation.totals.paye)}</dd>
+              <dt className="text-slate-500">Employee NI</dt><dd className="text-right">{gbp(run.reconciliation.totals.employeeNic)}</dd>
+              <dt className="text-slate-500">Employer NI</dt><dd className="text-right">{gbp(run.reconciliation.totals.employerNic)}</dd>
+            </>}
           </dl>
         </div>
       </div>
+    </div>
+    </div>
+  );
+}
+
+const RECON_LABEL: Record<string, string> = {
+  ok: "Matches", gross_differs: "Gross differs from approved data", not_in_sage: "Approved but not paid in Sage", not_in_approved: "Paid in Sage but not in approved data",
+  net_differs: "Bank amount differs from Sage net", no_bank_payment: "No bank payment found",
+};
+
+/** Employee-by-employee tie-out: approved data, Sage gross, Sage net, bank file. Problems first. */
+function ReconciliationTable({ recon }: { recon: any }) {
+  const [all, setAll] = useState(false);
+  const bad = recon.rows.filter((r: any) => r.statuses[0] !== "ok");
+  const shown = all ? [...bad, ...recon.rows.filter((r: any) => r.statuses[0] === "ok")] : bad;
+  const t = recon.totals;
+  return (
+    <div className="card overflow-hidden">
+      <div className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 ${recon.ok ? "bg-emerald-50" : "bg-amber-50"}`}>
+        <div>
+          <div className="font-semibold">{recon.ok ? `All ${recon.rows.length} employees reconcile` : `${bad.length + recon.unmatchedBankPayments.length} item(s) to resolve`}</div>
+          <div className="text-xs text-slate-600 tabular-nums">Approved gross {gbp(t.approvedGross)} · Sage gross {gbp(t.sageGross)} · Sage net {gbp(t.sageNet)}{t.bankTotal !== null && <> · Bank file {gbp(t.bankTotal)}</>}</div>
+        </div>
+        <button className="btn-ghost text-xs" onClick={() => setAll(!all)}>{all ? "Show problems only" : "Show all employees"}</button>
+      </div>
+      {shown.length > 0 && (
+        <table className="w-full text-sm">
+          <thead><tr><th className="th">Ref</th><th className="th">Name</th><th className="th text-right">Approved gross</th><th className="th text-right">Sage gross</th><th className="th text-right">Sage net</th><th className="th text-right">Bank</th><th className="th">Result</th></tr></thead>
+          <tbody>
+            {shown.map((r: any) => (
+              <tr key={r.employeeRef} className="border-t border-slate-100">
+                <td className="td">{r.employeeRef}</td><td className="td">{r.name}</td>
+                <td className="td text-right tabular-nums">{gbp(r.approvedGross)}</td>
+                <td className={`td text-right tabular-nums ${r.statuses.includes("gross_differs") ? "font-semibold text-rose-700" : ""}`}>{gbp(r.sageGross)}</td>
+                <td className="td text-right tabular-nums">{gbp(r.sageNet)}</td>
+                <td className={`td text-right tabular-nums ${r.statuses.includes("net_differs") ? "font-semibold text-rose-700" : ""}`}>{gbp(r.bankAmount)}</td>
+                <td className="td text-xs">{r.statuses.map((s: string) => RECON_LABEL[s] ?? s).join("; ")}{r.statuses.includes("gross_differs") && ` (${gbp(r.grossDiff)})`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {recon.unmatchedBankPayments.length > 0 && (
+        <div className="border-t border-slate-100 px-5 py-3 text-sm text-rose-800">Bank payments not matched to any employee: {recon.unmatchedBankPayments.map((p: any) => `${p.name} ${gbp(p.amount)}`).join(", ")}</div>
+      )}
     </div>
   );
 }

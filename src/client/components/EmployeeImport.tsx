@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { api } from "../api";
 import { readWorkbook, type ParsedWorkbook, type Cell } from "./sheet";
 import { guessHeaderRow, normHeader } from "../../engine";
+import { parseSageEmployeeDetails, type SageEmployeeRecord } from "../../engine/sageReports";
 
 const FIELDS = [
   { key: "employeeRef", label: "Employee reference", syn: ["employeereference", "reference", "employeeref", "payrollreference"] },
@@ -31,6 +32,7 @@ export function EmployeeImport({ clientId, onDone, onCancel }: { clientId: strin
   const [sheetIdx, setSheetIdx] = useState(0);
   const [map, setMap] = useState<Record<string, number>>({});
   const [msg, setMsg] = useState("");
+  const [sage, setSage] = useState<SageEmployeeRecord[] | null>(null);
   const data = wb?.sheets[sheetIdx]?.data ?? [];
   const headerRow = useMemo(() => (data.length ? guessHeaderRow(data) : 0), [data]);
   const headers = useMemo(() => (data[headerRow] ?? []).map((c, i) => [data[headerRow - 1]?.[i], c].filter((x) => x !== null && x !== undefined && String(x).trim()).join(" ").trim()), [data, headerRow]);
@@ -46,20 +48,32 @@ export function EmployeeImport({ clientId, onDone, onCancel }: { clientId: strin
   const rows = data.slice(headerRow + 1).filter((r) => map.employeeRef !== undefined && r[map.employeeRef] !== null && String(r[map.employeeRef] ?? "").trim() !== "" && String(r[map.employeeRef]) !== "0");
   const records = rows.map((r) => {
     const g = (k: string) => (map[k] === undefined ? null : r[map[k]]);
+    const has = (k: string) => map[k] !== undefined;
     return {
       employeeRef: String(g("employeeRef")).trim(), forename: String(g("forename") ?? "").trim(), surname: String(g("surname") ?? "").trim(),
-      dateOfBirth: isoDate(g("dateOfBirth")), niNumber: g("niNumber") ? String(g("niNumber")) : null,
-      sortCode: g("sortCode") ? String(g("sortCode")).replace(/\D/g, "").padStart(6, "0") : null,
-      accountNumber: g("accountNumber") ? String(g("accountNumber")).replace(/\D/g, "").padStart(8, "0") : null,
-      startDate: isoDate(g("startDate")), leaveDate: isoDate(g("leaveDate")),
-      holidayBalanceHours: g("holidayBalanceHours") !== null && g("holidayBalanceHours") !== "" ? Number(g("holidayBalanceHours")) : null,
+      ...(has("dateOfBirth") && { dateOfBirth: isoDate(g("dateOfBirth")) }),
+      ...(has("niNumber") && { niNumber: g("niNumber") ? String(g("niNumber")) : null }),
+      ...(has("sortCode") && { sortCode: g("sortCode") ? String(g("sortCode")).replace(/\D/g, "").padStart(6, "0") : null }),
+      ...(has("accountNumber") && { accountNumber: g("accountNumber") ? String(g("accountNumber")).replace(/\D/g, "").padStart(8, "0") : null }),
+      ...(has("startDate") && { startDate: isoDate(g("startDate")) }),
+      ...(has("leaveDate") && { leaveDate: isoDate(g("leaveDate")) }),
+      ...(has("holidayBalanceHours") && { holidayBalanceHours: g("holidayBalanceHours") !== null && g("holidayBalanceHours") !== "" ? Number(g("holidayBalanceHours")) : null }),
     };
   }).filter((r) => r.forename && r.surname);
 
   return (
     <div className="card space-y-4 p-6">
       <div className="flex items-center justify-between"><h3 className="font-semibold">Import employees</h3><button className="text-slate-400" onClick={onCancel}>✕</button></div>
-      <input type="file" accept=".xlsx,.csv" className="text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const w = await readWorkbook(f); const idx = Math.max(0, w.sheets.findIndex((s) => /data entry/i.test(s.name))); setWb(w); setSheetIdx(idx); const d = w.sheets[idx].data; const hr = guessHeaderRow(d); setMap(autoMap((d[hr] ?? []).map((c, i) => [d[hr - 1]?.[i], c].filter((x) => x !== null && x !== undefined && String(x).trim()).join(" ")))); }} />
+      <p className="text-sm text-slate-600">Upload the client's onboarding template, or Sage's <em>Employee Details - Personal</em> report to bring in dates of birth, NI numbers and start dates.</p>
+      <input type="file" accept=".xlsx,.csv" className="text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const w = await readWorkbook(f);
+        try { const recs = parseSageEmployeeDetails(w.sheets[0].data); if (recs.length) { setSage(recs); setWb(null); return; } } catch { /* not the Sage report */ }
+        setSage(null); const idx = Math.max(0, w.sheets.findIndex((s) => /data entry/i.test(s.name))); setWb(w); setSheetIdx(idx); const d = w.sheets[idx].data; const hr = guessHeaderRow(d); setMap(autoMap((d[hr] ?? []).map((c, i) => [d[hr - 1]?.[i], c].filter((x) => x !== null && x !== undefined && String(x).trim()).join(" ")))); }} />
+      {sage && (
+        <div className="space-y-3">
+          <div className="rounded-lg bg-brand-50 px-4 py-3 text-sm">Sage Employee Details report: <strong>{sage.length}</strong> employees. {sage.filter((r) => r.dateOfBirth).length} with date of birth, {sage.filter((r) => r.niNumber).length} with NI number. Only date of birth, NI number and start date are updated. Bank details and holiday balances are left as they are. Addresses and emails in the report are not stored.</div>
+          <div className="flex gap-2"><button className="btn-primary" onClick={async () => { const r = await api(`/clients/${clientId}/employees/import-sage`, { json: sage }); setMsg(`${r.created} added, ${r.updated} updated`); setTimeout(onDone, 1200); }}>Update {sage.length} employees from Sage</button>{msg && <span className="self-center text-sm text-emerald-600">{msg}</span>}</div>
+        </div>
+      )}
       {wb && (
         <>
           {wb.sheets.length > 1 && <select className="input max-w-xs" value={sheetIdx} onChange={(e) => { const i = Number(e.target.value); setSheetIdx(i); const d = wb.sheets[i].data; const hr = guessHeaderRow(d); setMap(autoMap((d[hr] ?? []).map(String))); }}>{wb.sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}</select>}

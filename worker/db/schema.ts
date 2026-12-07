@@ -1,5 +1,5 @@
 import { boolean, date, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { ClientConfig, PayLine, RunTotals } from "../../src/engine";
+import type { ClientConfig, PayLine, PaymentSummaryRow, Reconciliation, RunTotals } from "../../src/engine";
 
 export const clients = pgTable("clients", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -60,6 +60,10 @@ export const payRuns = pgTable("pay_runs", {
   pensionTotal: numeric("pension_total", { precision: 12, scale: 2 }),
   bankCheck: jsonb("bank_check").$type<{ level: string; message: string }[]>(),
   bankFileMatchesNet: boolean("bank_file_matches_net").default(false).notNull(),
+  /** Sage Payment Summary (Part 1 + 2) for this run, per employee. */
+  sageSummary: jsonb("sage_summary").$type<PaymentSummaryRow[]>(),
+  /** Employee-by-employee tie-out: approved data -> Sage -> bank file. Bank names/amounts only, no account numbers. */
+  reconciliation: jsonb("reconciliation").$type<Reconciliation>(),
   checklistManual: jsonb("checklist_manual").$type<Record<string, { by: string; at: string; note?: string }>>().default({}).notNull(),
   clientApprovedBy: text("client_approved_by"),
   clientApprovedAt: timestamp("client_approved_at", { withTimezone: true }),
