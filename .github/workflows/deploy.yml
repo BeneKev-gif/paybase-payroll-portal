@@ -1,0 +1,79 @@
+# Deploys the portal to Cloudflare. Runs ONLY when someone clicks "Run workflow" in GitHub (Actions tab).
+# Needs these repository secrets (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   token from the "Edit Cloudflare Workers" template plus Account > Hyperdrive > Edit
+#   CLOUDFLARE_ACCOUNT_ID  the Cloudflare account ID
+#   DATABASE_URL           the London Postgres connection string (Neon, eu-west-2)
+#   DEMO_PASSWORD          password for the made-up demo logins (staff@example.com, client@example.com)
+# First run: creates the EU file bucket and the database link if missing, sets up tables, loads made-up demo data.
+name: Deploy to Cloudflare
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed_demo_data:
+        description: "Load made-up demo data (Demo Bistro). Never loads real client data."
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+
+      - name: Check the secrets are set
+        run: |
+          missing=""
+          for s in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID DATABASE_URL; do [ -n "${!s}" ] || missing="$missing $s"; done
+          [ -n "${{ secrets.DEMO_PASSWORD }}" ] || missing="$missing DEMO_PASSWORD"
+          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
+
+      - run: npm ci
+      - name: Tests and type check
+        run: npx tsc --noEmit -p . && npx vitest run
+
+      - name: File storage (EU jurisdiction)
+        run: |
+          if npx wrangler r2 bucket list --jurisdiction eu | grep -q "paybase-files"; then echo "Bucket exists"
+          else npx wrangler r2 bucket create paybase-files --jurisdiction eu; fi
+
+      - name: Database link (Hyperdrive)
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/hyperdrive/configs"
+          id=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api" | jq -r '.result[] | select(.name=="paybase-db") | .id' | head -1)
+          if [ -z "$id" ]; then
+            npx wrangler hyperdrive create paybase-db --connection-string="$DATABASE_URL" > /dev/null
+            id=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api" | jq -r '.result[] | select(.name=="paybase-db") | .id' | head -1)
+          fi
+          [ -n "$id" ] || { echo "::error::Could not create or find the Hyperdrive config"; exit 1; }
+          sed -i "s/REPLACE_WITH_HYPERDRIVE_ID/$id/" wrangler.jsonc
+          echo "Hyperdrive config: $id"
+
+      - name: Database tables
+        run: npx drizzle-kit migrate
+
+      - name: Made-up demo data
+        if: ${{ inputs.seed_demo_data }}
+        env:
+          STAFF_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+          CLIENT_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+        run: npx tsx scripts/seed.ts
+
+      - name: Build and deploy
+        run: npx vite build && npx wrangler deploy
+
+      - name: Session secret (created once, then kept)
+        run: |
+          if npx wrangler secret list --format json | jq -e '.[] | select(.name=="SESSION_SECRET")' > /dev/null; then echo "Session secret exists"
+          else openssl rand -hex 32 | npx wrangler secret put SESSION_SECRET; fi

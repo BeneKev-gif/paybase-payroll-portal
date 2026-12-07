@@ -59,3 +59,11 @@ PAYBASE_SAMPLES=/path npm test   # also regression-test against real sample file
 
 ## Never commit client data
 `.gitignore` blocks `.xlsx` and `.csv`. Sample files stay outside the repository.
+
+## Deploying from GitHub (no command line)
+
+`.github/workflows/deploy.yml` deploys only when someone opens **Actions > Deploy to Cloudflare > Run workflow**.
+It needs four repository secrets: `CLOUDFLARE_API_TOKEN` (Edit Cloudflare Workers template plus Account > Hyperdrive > Edit),
+`CLOUDFLARE_ACCOUNT_ID`, `DATABASE_URL` (London Postgres) and `DEMO_PASSWORD`. On first run it creates the EU R2 bucket and
+the Hyperdrive config, applies migrations, loads made-up demo data, deploys, and creates `SESSION_SECRET` once.
+Until client MFA and invites exist, keep the workers.dev URL behind Cloudflare Access and use made-up data only.
