@@ -56,7 +56,7 @@ async function loadClient(c: any, clientId: string) {
 const toEngineEmployee = (e: typeof employees.$inferSelect): Employee => ({
   employeeRef: e.employeeRef, forename: e.forename, surname: e.surname, dateOfBirth: e.dateOfBirth, niNumber: e.niNumber,
   sortCode: e.sortCode, accountNumber: e.accountNumber, isApprentice: e.isApprentice, apprenticeStartDate: e.apprenticeStartDate,
-  startDate: e.startDate, leaveDate: e.leaveDate,
+  startDate: e.startDate, leaveDate: e.leaveDate, holidayBalanceHours: e.holidayBalanceHours,
 });
 /** Bank details are masked for everyone except in the bureau's own verification screen. */
 const maskEmployee = (e: typeof employees.$inferSelect, full = false) => ({
@@ -82,13 +82,13 @@ app.get("/api/clients", async (c) => {
 });
 
 app.get("/api/clients/:id", async (c) => {
-  const cl = await loadClient(c, c.req.param("id"));
+  const cl = await loadClient(c, c.req.param("id")!);
   if (!cl) return c.json({ error: "Not found" }, 404);
   return c.json(cl);
 });
 
 app.put("/api/clients/:id/config", requireStaff, async (c) => {
-  const cl = await loadClient(c, c.req.param("id"));
+  const cl = await loadClient(c, c.req.param("id")!);
   if (!cl) return c.json({ error: "Not found" }, 404);
   const config = (await c.req.json()) as ClientConfig;
   await c.get("db").update(clients).set({ config, name: config.clientName || cl.name }).where(eq(clients.id, cl.id));
@@ -98,8 +98,8 @@ app.put("/api/clients/:id/config", requireStaff, async (c) => {
 
 // ---------- Employees ----------
 app.get("/api/clients/:id/employees", async (c) => {
-  if (!canAccessClient(c.get("user"), c.req.param("id"))) return c.json({ error: "Not found" }, 404);
-  const rows = await c.get("db").select().from(employees).where(eq(employees.clientId, c.req.param("id"))).orderBy(asc(employees.surname));
+  if (!canAccessClient(c.get("user"), c.req.param("id")!)) return c.json({ error: "Not found" }, 404);
+  const rows = await c.get("db").select().from(employees).where(eq(employees.clientId, c.req.param("id")!)).orderBy(asc(employees.surname));
   return c.json(rows.map((e) => maskEmployee(e)));
 });
 
@@ -109,12 +109,13 @@ const employeeInput = z.object({
   sortCode: z.string().nullable().optional(), accountNumber: z.string().nullable().optional(),
   isApprentice: z.boolean().optional(), apprenticeStartDate: z.string().nullable().optional(),
   startDate: z.string().nullable().optional(), leaveDate: z.string().nullable().optional(),
+  holidayBalanceHours: z.number().nullable().optional(),
   details: z.record(z.string(), z.string()).optional(),
 });
 
 /** Bulk import from the onboarding template (already mapped in the browser). Staff only: bank details need verification. */
 app.post("/api/clients/:id/employees/import", requireStaff, async (c) => {
-  const clientId = c.req.param("id");
+  const clientId = c.req.param("id")!;
   const rows = z.array(employeeInput).parse(await c.req.json());
   const db = c.get("db");
   let created = 0, updated = 0;
@@ -130,20 +131,20 @@ app.post("/api/clients/:id/employees/import", requireStaff, async (c) => {
 
 // ---------- Pay runs ----------
 app.get("/api/clients/:id/runs", async (c) => {
-  if (!canAccessClient(c.get("user"), c.req.param("id"))) return c.json({ error: "Not found" }, 404);
+  if (!canAccessClient(c.get("user"), c.req.param("id")!)) return c.json({ error: "Not found" }, 404);
   return c.json(await c.get("db").select({ id: payRuns.id, label: payRuns.label, status: payRuns.status, payDate: payRuns.payDate, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, totals: payRuns.totals })
-    .from(payRuns).where(eq(payRuns.clientId, c.req.param("id"))).orderBy(desc(payRuns.payDate)));
+    .from(payRuns).where(eq(payRuns.clientId, c.req.param("id")!)).orderBy(desc(payRuns.payDate)));
 });
 
 app.post("/api/clients/:id/runs", requireStaff, async (c) => {
   const body = z.object({ label: z.string().min(1), periodStart: z.string(), periodEnd: z.string(), payDate: z.string() }).parse(await c.req.json());
-  const [run] = await c.get("db").insert(payRuns).values({ ...body, clientId: c.req.param("id") }).returning();
+  const [run] = await c.get("db").insert(payRuns).values({ ...body, clientId: c.req.param("id")! }).returning();
   await audit(c, "Pay run created", { clientId: run.clientId, payRunId: run.id }, body);
   return c.json(run);
 });
 
 app.get("/api/runs/:id", async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   const db = c.get("db");
   const [cl] = await db.select().from(clients).where(eq(clients.id, run.clientId));
@@ -159,14 +160,14 @@ app.get("/api/runs/:id", async (c) => {
 });
 
 app.get("/api/runs/:id/lines", async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   return c.json(run.lines ?? []);
 });
 
 /** Upload (or re-upload) payroll data: the browser sends the parsed sheet; the server maps and checks it. */
 app.post("/api/runs/:id/upload", async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   if (!["awaiting_data", "client_fixing", "bureau_review"].includes(run.status)) return c.json({ error: "This payroll is already being processed. Message the bureau to make a change." }, 409);
   const form = await c.req.formData();
@@ -177,7 +178,7 @@ app.post("/api/runs/:id/upload", async (c) => {
   const [cl] = await db.select().from(clients).where(eq(clients.id, run.clientId));
   const emps = (await db.select().from(employees).where(eq(employees.clientId, run.clientId))).map(toEngineEmployee);
 
-  const mapped = applyMapping(sheet, cl.config);
+  const mapped = applyMapping(sheet, cl.config.mapping);
   const found = [...mapped.issues, ...runChecks(mapped.lines, { config: cl.config, employees: emps, periodStart: run.periodStart, periodEnd: run.periodEnd, clientStatedGross: statedGross })];
   const version = run.version + 1;
 
@@ -208,7 +209,7 @@ app.post("/api/runs/:id/upload", async (c) => {
 app.post("/api/issues/:id/resolve", async (c) => {
   const body = z.object({ action: z.enum(["accept", "signoff", "reopen"]), reason: z.string().optional() }).parse(await c.req.json());
   const db = c.get("db");
-  const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")));
+  const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
   if (!iss) return c.json({ error: "Not found" }, 404);
   const run = await loadRun(c, iss.payRunId);
   if (!run) return c.json({ error: "Not found" }, 404);
@@ -225,7 +226,7 @@ app.post("/api/issues/:id/resolve", async (c) => {
 
 /** Client: "Run final payroll". Only when every item the client can clear is fixed or accepted. */
 app.post("/api/runs/:id/submit", async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   if (run.status !== "client_fixing") return c.json({ error: "Nothing to submit" }, 409);
   const open = (await currentIssues(c, run)).filter((i: any) => i.status === "open" && i.clearableBy === "client" && i.severity !== "info");
@@ -236,7 +237,7 @@ app.post("/api/runs/:id/submit", async (c) => {
 
 /** Staff: approve for processing. Every issue must be closed, blockers signed off by the bureau. */
 app.post("/api/runs/:id/approve", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   const open = (await currentIssues(c, run)).filter((i: any) => i.status === "open" && i.severity !== "info");
   if (open.length) return c.json({ error: `${open.length} item(s) are still open` }, 409);
@@ -245,7 +246,7 @@ app.post("/api/runs/:id/approve", requireStaff, async (c) => {
 });
 
 app.post("/api/runs/:id/return-to-client", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   await setStatus(c, run, "client_fixing");
   return c.json({ ok: true });
@@ -253,7 +254,7 @@ app.post("/api/runs/:id/return-to-client", requireStaff, async (c) => {
 
 /** Sage import file. Only once approved, and it reconciles to the approved lines before it is released. */
 app.get("/api/runs/:id/sage.csv", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run || !run.lines) return c.json({ error: "Not found" }, 404);
   if (!["approved_for_processing", "processing", "awaiting_client_approval", "completed"].includes(run.status)) return c.json({ error: "Approve the payroll before producing the Sage file" }, 409);
   const [cl] = await c.get("db").select().from(clients).where(eq(clients.id, run.clientId));
@@ -263,13 +264,13 @@ app.get("/api/runs/:id/sage.csv", requireStaff, async (c) => {
   if (run.status === "approved_for_processing") await setStatus(c, run, "processing");
   await c.get("db").update(payRuns).set({ sageFileAt: new Date() }).where(eq(payRuns.id, run.id));
   await audit(c, "Sage import file downloaded", { clientId: run.clientId, payRunId: run.id }, { lines: sage.length, total: check });
-  const name = `${cl.name.toUpperCase()}_${run.label.replace(/\s+/g, "_")}_SAGE_IMPORT.csv`;
+  const name = `${cl.name}_${run.label}_SAGE_IMPORT.csv`.toUpperCase().replace(/[^A-Z0-9._-]+/g, "_");
   return new Response(sageCsv(sage, { poundSign: cl.config.sageRateWithPoundSign }), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` } });
 });
 
 /** Staff enter Sage output figures and upload the bank file; the portal reconciles them. */
 app.post("/api/runs/:id/outputs", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   const form = await c.req.formData();
   const netPay = form.get("netPay") ? round2(Number(form.get("netPay"))) : run.netPay ? Number(run.netPay) : undefined;
@@ -291,7 +292,7 @@ app.post("/api/runs/:id/outputs", requireStaff, async (c) => {
 });
 
 app.post("/api/runs/:id/send-for-approval", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   await c.get("db").update(documents).set({ visibleToClient: true }).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "report")));
   await setStatus(c, run, "awaiting_client_approval");
@@ -299,7 +300,7 @@ app.post("/api/runs/:id/send-for-approval", requireStaff, async (c) => {
 });
 
 app.post("/api/runs/:id/client-approve", async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   if (run.status !== "awaiting_client_approval") return c.json({ error: "Nothing to approve" }, 409);
   await c.get("db").update(payRuns).set({ clientApprovedBy: c.get("user").name, clientApprovedAt: new Date() }).where(eq(payRuns.id, run.id));
@@ -308,8 +309,24 @@ app.post("/api/runs/:id/client-approve", async (c) => {
 });
 
 app.post("/api/runs/:id/complete", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
+  // Roll holiday balances forward: + accrued this period, - hours taken. Recorded in the audit trail.
+  const [cl] = await c.get("db").select().from(clients).where(eq(clients.id, run.clientId));
+  const hol = cl.config.holidayRule;
+  if (hol.type === "accrual" && run.lines) {
+    const byRef = new Map<string, { worked: number; taken: number }>();
+    for (const l of run.lines) { const v = byRef.get(l.employeeRef) ?? { worked: 0, taken: 0 }; v.worked += l.basicHours + l.overtimeHours; v.taken += l.holidayHours; byRef.set(l.employeeRef, v); }
+    const changes: Record<string, { from: number | null; to: number }> = {};
+    for (const [ref, v] of byRef) {
+      const [e] = await c.get("db").select().from(employees).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, ref)));
+      if (!e) continue;
+      const to = round2((e.holidayBalanceHours ?? 0) + (v.worked * hol.percent) / 100 - v.taken);
+      changes[ref] = { from: e.holidayBalanceHours, to };
+      await c.get("db").update(employees).set({ holidayBalanceHours: to, updatedAt: new Date() }).where(eq(employees.id, e.id));
+    }
+    await audit(c, "Holiday balances updated", { clientId: run.clientId, payRunId: run.id }, changes);
+  }
   await setStatus(c, run, "completed");
   return c.json({ ok: true });
 });
@@ -341,14 +358,14 @@ async function checklistFor(c: any, run: typeof payRuns.$inferSelect) {
 }
 
 app.get("/api/runs/:id/checklist", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   return c.json(await checklistFor(c, run));
 });
 
 app.post("/api/runs/:id/checklist/:item", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
-  const item = CHECKLIST_V6.find((i) => i.id === c.req.param("item"));
+  const run = await loadRun(c, c.req.param("id")!);
+  const item = CHECKLIST_V6.find((i) => i.id === c.req.param("item")!);
   if (!run || !item) return c.json({ error: "Not found" }, 404);
   if (item.mode !== "manual") return c.json({ error: "This step is checked automatically by the portal" }, 400);
   const { done, note } = z.object({ done: z.boolean(), note: z.string().optional() }).parse(await c.req.json());
@@ -362,7 +379,7 @@ app.post("/api/runs/:id/checklist/:item", requireStaff, async (c) => {
 
 // ---------- Documents ----------
 app.post("/api/runs/:id/documents", requireStaff, async (c) => {
-  const run = await loadRun(c, c.req.param("id"));
+  const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   const form = await c.req.formData();
   const file = form.get("file") as File;
@@ -374,7 +391,7 @@ app.post("/api/runs/:id/documents", requireStaff, async (c) => {
 });
 
 app.get("/api/documents/:id", async (c) => {
-  const [doc] = await c.get("db").select().from(documents).where(eq(documents.id, c.req.param("id")));
+  const [doc] = await c.get("db").select().from(documents).where(eq(documents.id, c.req.param("id")!));
   const u = c.get("user");
   if (!doc || !canAccessClient(u, doc.clientId) || (u.role === "client" && !doc.visibleToClient)) return c.json({ error: "Not found" }, 404);
   const obj = await c.env.FILES.get(doc.storageKey);
@@ -385,23 +402,23 @@ app.get("/api/documents/:id", async (c) => {
 
 // ---------- Messages and requests ----------
 app.get("/api/clients/:id/messages", async (c) => {
-  if (!canAccessClient(c.get("user"), c.req.param("id"))) return c.json({ error: "Not found" }, 404);
+  if (!canAccessClient(c.get("user"), c.req.param("id")!)) return c.json({ error: "Not found" }, 404);
   const runId = c.req.query("runId");
-  const where = runId ? and(eq(messages.clientId, c.req.param("id")), eq(messages.payRunId, runId)) : eq(messages.clientId, c.req.param("id"));
+  const where = runId ? and(eq(messages.clientId, c.req.param("id")!), eq(messages.payRunId, runId)) : eq(messages.clientId, c.req.param("id")!);
   return c.json(await c.get("db").select().from(messages).where(where).orderBy(asc(messages.createdAt)));
 });
 
 app.post("/api/clients/:id/messages", async (c) => {
   const u = c.get("user");
-  if (!canAccessClient(u, c.req.param("id"))) return c.json({ error: "Not found" }, 404);
+  if (!canAccessClient(u, c.req.param("id")!)) return c.json({ error: "Not found" }, 404);
   const body = z.object({ body: z.string().min(1).max(5000), payRunId: z.string().uuid().nullable().optional(), kind: z.enum(["message", "request"]).default("message") }).parse(await c.req.json());
   if (body.kind === "request" && u.role !== "staff") return c.json({ error: "Only the bureau can raise requests" }, 403);
-  const [m] = await c.get("db").insert(messages).values({ clientId: c.req.param("id"), payRunId: body.payRunId ?? null, authorName: u.name, authorRole: u.role, kind: body.kind, body: body.body }).returning();
+  const [m] = await c.get("db").insert(messages).values({ clientId: c.req.param("id")!, payRunId: body.payRunId ?? null, authorName: u.name, authorRole: u.role, kind: body.kind, body: body.body }).returning();
   return c.json(m);
 });
 
 app.post("/api/messages/:id/done", async (c) => {
-  const [m] = await c.get("db").select().from(messages).where(eq(messages.id, c.req.param("id")));
+  const [m] = await c.get("db").select().from(messages).where(eq(messages.id, c.req.param("id")!));
   if (!m || !canAccessClient(c.get("user"), m.clientId)) return c.json({ error: "Not found" }, 404);
   await c.get("db").update(messages).set({ requestDone: true }).where(eq(messages.id, m.id));
   await audit(c, `Request marked done: ${m.body.slice(0, 80)}`, { clientId: m.clientId, payRunId: m.payRunId });
@@ -410,20 +427,20 @@ app.post("/api/messages/:id/done", async (c) => {
 
 // ---------- Invoices (raised in the accounting system; the portal shows them and links to payment) ----------
 app.get("/api/clients/:id/invoices", async (c) => {
-  if (!canAccessClient(c.get("user"), c.req.param("id"))) return c.json({ error: "Not found" }, 404);
-  return c.json(await c.get("db").select().from(invoices).where(eq(invoices.clientId, c.req.param("id"))).orderBy(desc(invoices.createdAt)));
+  if (!canAccessClient(c.get("user"), c.req.param("id")!)) return c.json({ error: "Not found" }, 404);
+  return c.json(await c.get("db").select().from(invoices).where(eq(invoices.clientId, c.req.param("id")!)).orderBy(desc(invoices.createdAt)));
 });
 
 app.post("/api/clients/:id/invoices", requireStaff, async (c) => {
   const body = z.object({ reference: z.string().min(1), description: z.string().min(1), amount: z.number().positive(), dueDate: z.string(), payRunId: z.string().uuid().nullable().optional(), paymentUrl: z.string().url().nullable().optional() }).parse(await c.req.json());
-  const [inv] = await c.get("db").insert(invoices).values({ ...body, amount: body.amount.toFixed(2), clientId: c.req.param("id") }).returning();
+  const [inv] = await c.get("db").insert(invoices).values({ ...body, amount: body.amount.toFixed(2), clientId: c.req.param("id")! }).returning();
   await audit(c, `Invoice ${body.reference} added`, { clientId: inv.clientId, payRunId: inv.payRunId }, body);
   return c.json(inv);
 });
 
 app.post("/api/invoices/:id/status", requireStaff, async (c) => {
   const { status } = z.object({ status: z.enum(["unpaid", "paid", "void"]) }).parse(await c.req.json());
-  await c.get("db").update(invoices).set({ status }).where(eq(invoices.id, c.req.param("id")));
+  await c.get("db").update(invoices).set({ status }).where(eq(invoices.id, c.req.param("id")!));
   return c.json({ ok: true });
 });
 

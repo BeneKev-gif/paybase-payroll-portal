@@ -8,6 +8,13 @@
       "when": 1796659885352,
       "tag": "0000_rich_mongu",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796660225679,
+      "tag": "0001_thick_doctor_faustus",
+      "breakpoints": true
     }
   ]
 }

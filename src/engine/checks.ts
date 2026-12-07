@@ -132,19 +132,35 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
 
     // Holiday pay rule
     const hol = ctx.config.holidayRule;
+    if (hol.type === "accrual") {
+      const worked = empLines.reduce((a, x) => a + x.basicHours + x.overtimeHours, 0);
+      const taken = empLines.reduce((a, x) => a + x.holidayHours, 0);
+      const accrued = round2((worked * hol.percent) / 100);
+      const balance = emp?.holidayBalanceHours;
+      if (taken > 0 && (balance === null || balance === undefined)) {
+        issues.push({ code: "HOLIDAY_BALANCE_UNKNOWN", severity: "info", clearableBy: "client", employeeRef: ref, rowNumbers: rows,
+          title: `No holiday balance on record for ${ref} (${name})`, detail: `${round2(taken)} holiday hours taken. Load an opening balance so we can check entitlement. This period accrues ${accrued} hours at ${hol.percent}%.` });
+      } else if (taken > 0 && balance !== null && balance !== undefined && taken > round2(balance + accrued) + 0.01) {
+        issues.push({ code: "HOLIDAY_OVER_ENTITLEMENT", severity: "warning", clearableBy: "client", employeeRef: ref, rowNumbers: rows,
+          title: `${ref} (${name}) has taken more holiday than accrued`,
+          detail: `${round2(taken)} hours taken. Balance ${round2(balance)} hours plus ${accrued} accrued this period (${hol.percent}% of ${round2(worked)} hours worked) = ${round2(balance + accrued)} hours.` });
+      }
+    }
     for (const l of empLines.filter((x) => x.holidayHours > 0)) {
-      if (hol.type === "atLeastBasicRate" && l.holidayRate < l.basicRate) {
+      const rateRule = hol.type === "accrual" ? hol.rate : hol.type;
+      const includeTronc = hol.type === "accrual" ? !!hol.includeTronc : hol.type === "averageIncludingRegularPay" ? hol.includeTronc : false;
+      if (rateRule === "atLeastBasicRate" && l.holidayRate < l.basicRate) {
         issues.push({ code: "HOLIDAY_RATE_LOW", severity: "warning", clearableBy: "client", employeeRef: ref, rowNumbers: [l.rowNumber],
           title: `Holiday rate below basic rate for ${ref}`, detail: `Holiday paid at ${gbp(l.holidayRate)}, basic rate is ${gbp(l.basicRate)}.` });
       }
-      if (hol.type === "averageIncludingRegularPay") {
+      if (rateRule === "averageIncludingRegularPay") {
         const workedHours = empLines.reduce((a, x) => a + x.basicHours + x.overtimeHours, 0);
-        const regular = empLines.reduce((a, x) => a + x.basicHours * x.basicRate + x.overtimeHours * x.overtimeRate + x.bonus + (hol.includeTronc ? x.tronc + x.tips : 0), 0);
+        const regular = empLines.reduce((a, x) => a + x.basicHours * x.basicRate + x.overtimeHours * x.overtimeRate + x.bonus + (includeTronc ? x.tronc + x.tips : 0), 0);
         if (workedHours > 0) {
           const avg = round2(regular / workedHours);
           if (l.holidayRate + 0.005 < avg) issues.push({ code: "HOLIDAY_BELOW_AVERAGE", severity: "warning", clearableBy: "client", employeeRef: ref, rowNumbers: [l.rowNumber],
             title: `Holiday pay may be too low for ${ref} (${name})`,
-            detail: `Holiday paid at ${gbp(l.holidayRate)}/hr. This period's average including regular pay${hol.includeTronc ? " and tronc" : ""} is ${gbp(avg)}/hr. Under this client's rule holiday pay should reflect normal pay (normally a 52-week average, so treat this as an indicator). Possible underpayment ${gbp(round2((avg - l.holidayRate) * l.holidayHours))}.` });
+            detail: `Holiday paid at ${gbp(l.holidayRate)}/hr. This period's average including regular pay${includeTronc ? " and tronc" : ""} is ${gbp(avg)}/hr. Under this client's rule holiday pay should reflect normal pay (normally a 52-week average, so treat this as an indicator). Possible underpayment ${gbp(round2((avg - l.holidayRate) * l.holidayHours))}.` });
         }
       }
     }

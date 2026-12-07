@@ -59,7 +59,9 @@ export type HolidayRule =
   | { type: "notChecked" }
   | { type: "atLeastBasicRate" }
   | { type: "averageIncludingRegularPay"; includeTronc: boolean }
-  | { type: "rolledUp"; percent: number };
+  | { type: "rolledUp"; percent: number }
+  /** Irregular-hours / part-year workers: holiday accrues at a % of hours worked (12.07% = 5.6 weeks). */
+  | { type: "accrual"; percent: number; rate: "atLeastBasicRate" | "averageIncludingRegularPay"; includeTronc?: boolean };
 
 export interface ClientConfig {
   clientName: string;
@@ -108,6 +110,8 @@ export interface Employee {
   apprenticeStartDate?: string | null;
   startDate?: string | null;
   leaveDate?: string | null;
+  /** Holiday hours accrued and not yet taken, at the start of this pay period. Null if unknown. */
+  holidayBalanceHours?: number | null;
 }
 
 export type Severity = "blocker" | "warning" | "info";

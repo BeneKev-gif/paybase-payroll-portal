@@ -107,3 +107,15 @@ describe("checklist", () => {
     expect(s.find((x) => x.id === "enter")?.done).toBe(true);
   });
 });
+
+describe("holiday accrual (12.07%)", () => {
+  it("warns when holiday taken exceeds balance plus accrual", () => {
+    const cfg = { ...BEAST_PRESET, holidayRule: { type: "accrual" as const, percent: 12.07, rate: "atLeastBasicRate" as const } };
+    const { lines } = applyMapping(sheet, cfg.mapping);
+    const emps = employees.map((e) => (e.employeeRef === "101" ? { ...e, holidayBalanceHours: 1 } : e));
+    const iss = runChecks(lines, { ...ctx, config: cfg, employees: emps });
+    // Ann: worked 50h -> accrues 6.04h; balance 1h; took 8h -> over
+    expect(iss.some((i) => i.code === "HOLIDAY_OVER_ENTITLEMENT" && i.employeeRef === "101")).toBe(true);
+    expect(iss.some((i) => i.code === "HOLIDAY_BALANCE_UNKNOWN" && i.employeeRef === "103")).toBe(true);
+  });
+});

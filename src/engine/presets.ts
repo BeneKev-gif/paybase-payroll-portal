@@ -5,7 +5,7 @@ export const BEAST_PRESET: ClientConfig = {
   clientName: "Beast",
   payFrequency: "fortnightly",
   maxHoursPerPeriod: 120,
-  holidayRule: { type: "atLeastBasicRate" },
+  holidayRule: { type: "accrual", percent: 12.07, rate: "atLeastBasicRate" }, // Kevin 2026-12-07: 12.07% accrual. Pay-rate basis still to confirm.
   mapping: {
     columns: {
       employeeRef: "Employee No:", forename: "Employee Name:", surname: "Surname:", comment: "Comments",

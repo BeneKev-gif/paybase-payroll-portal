@@ -34,6 +34,7 @@ export const employees = pgTable("employees", {
   apprenticeStartDate: date("apprentice_start_date"),
   startDate: date("start_date"),
   leaveDate: date("leave_date"),
+  holidayBalanceHours: numeric("holiday_balance_hours", { precision: 8, scale: 2, mode: "number" }),
   details: jsonb("details").$type<Record<string, string>>(), // remaining onboarding-template fields
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [uniqueIndex("employees_client_ref").on(t.clientId, t.employeeRef)]);

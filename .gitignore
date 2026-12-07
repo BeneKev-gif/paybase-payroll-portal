@@ -9,3 +9,4 @@ samples/
 *.xlsx
 *.csv
 !tests/fixtures/*.csv
+scripts/_local*

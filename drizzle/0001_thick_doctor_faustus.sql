@@ -1,0 +1,1 @@
+ALTER TABLE "employees" ADD COLUMN "holiday_balance_hours" numeric(8, 2);
