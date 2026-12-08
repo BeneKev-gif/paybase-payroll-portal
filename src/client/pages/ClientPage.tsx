@@ -20,7 +20,7 @@ export function ClientPage() {
   useEffect(() => { load(); }, [id]);
   if (!client) return null;
   const tabs: { key: T; label: string }[] = [
-    ...(staff ? [{ key: "runs" as T, label: "Pay runs" }] : []),
+    { key: "runs" as T, label: staff ? "Pay runs" : "Pay history" },
     { key: "employees", label: "Employees" },
     ...(staff ? [{ key: "mapping" as T, label: "Report mapping and rules" }] : []),
     { key: "messages", label: "Messages" },
@@ -32,7 +32,7 @@ export function ClientPage() {
         <div><h1 className="text-2xl font-bold">{client.name}</h1><p className="text-sm capitalize text-slate-500">{client.config.payFrequency} payroll</p></div>
       </div>
       <Tabs value={t} onChange={(k) => nav(`/clients/${id}/${k}`)} tabs={tabs} />
-      {t === "runs" && staff && <Runs clientId={client.id} />}
+      {t === "runs" && <Runs clientId={client.id} staff={!!staff} />}
       {t === "employees" && <Employees clientId={client.id} staff={!!staff} />}
       {t === "mapping" && staff && <MappingEditor client={client} onSaved={load} />}
       {t === "messages" && <Messages clientId={client.id} />}
@@ -41,7 +41,7 @@ export function ClientPage() {
   );
 }
 
-function Runs({ clientId }: { clientId: string }) {
+function Runs({ clientId, staff }: { clientId: string; staff: boolean }) {
   const [runs, setRuns] = useState<any[]>([]);
   const [show, setShow] = useState(false);
   const [f, setF] = useState({ label: "", periodStart: "", periodEnd: "", payDate: "" });
@@ -49,7 +49,7 @@ function Runs({ clientId }: { clientId: string }) {
   useEffect(() => { load(); }, [clientId]);
   return (
     <div className="space-y-4">
-      <div className="flex justify-end"><button className="btn-primary" onClick={() => setShow(true)}>Open new pay run</button></div>
+      {staff && <div className="flex justify-end"><button className="btn-primary" onClick={() => setShow(true)}>Open new pay run</button></div>}
       {runs.length === 0 ? <Empty>No pay runs yet.</Empty> : (
         <div className="card overflow-hidden">
           <table className="w-full"><thead className="bg-slate-50"><tr><th className="th">Pay run</th><th className="th">Period</th><th className="th">Pay date</th><th className="th">Gross</th><th className="th">Stage</th></tr></thead>

@@ -1,0 +1,437 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router";
+import { api, date, dateTime, gbp } from "../../api";
+import { useSession } from "../../session";
+import { readWorkbook, type ParsedWorkbook } from "../../components/sheet";
+import { Documents } from "../../components/runParts";
+import { Messages } from "../../components/Messages";
+import { Deadline, Dropzone, Tick, Tracker, clientStep, dayLong, dayShort, dm, dueShort, hmrcDue, periodName, periodWord } from "../../components/journey";
+import { applyMapping } from "../../../engine/mapping";
+import { totals as runTotals } from "../../../engine/checks";
+import { answersFor, waitingOnClient, type ClientAnswer } from "../../../engine/answers";
+
+/** The client sees one screen per stage: send hours, sort flagged items, wait, approve, done. */
+export function ClientRun({ d, reload }: { d: any; reload: () => Promise<void> }) {
+  const { run, client } = d;
+  const freq = client.config?.payFrequency;
+  const step = clientStep(run);
+  const [resend, setResend] = useState(false);
+  const header = (
+    <div className="space-y-4">
+      <Link to="/" className="text-sm font-semibold text-brand-600">Back to home</Link>
+      <div className="eyebrow">{step < 4 ? `Step ${Math.min(step + 1, 4)} of 4 · ` : ""}{periodWord(freq)} {dm(run.periodStart)} to {dm(run.periodEnd)}</div>
+    </div>
+  );
+  let body;
+  if (run.status === "awaiting_data" || resend) body = <SendHours d={d} onDone={async () => { setResend(false); await reload(); }} onCancel={resend ? () => setResend(false) : undefined} />;
+  else if (run.status === "client_fixing") body = <SortItems d={d} reload={reload} onResend={() => { setResend(true); window.scrollTo({ top: 0 }); }} />;
+  else if (run.status === "awaiting_client_approval" || run.status === "completed") body = <Approve d={d} reload={reload} />;
+  else body = <Running d={d} onResend={run.status === "bureau_review" ? () => setResend(true) : undefined} />;
+  return <div className="mx-auto max-w-[1000px] space-y-5">{header}{body}</div>;
+}
+
+// ---------------------------------------------------------------- Send hours
+
+function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void>; onCancel?: () => void }) {
+  const { run, client } = d;
+  const [file, setFile] = useState<File | null>(null);
+  const [wb, setWb] = useState<ParsedWorkbook | null>(null);
+  const [sheetIdx, setSheetIdx] = useState(0);
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [stated, setStated] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => { api(`/clients/${client.id}/employees`).then(setStaffList).catch(() => setStaffList([])); }, [client.id]);
+
+  const pick = async (f: File) => {
+    setErr(""); setFile(f); setWb(null);
+    try {
+      const w = await readWorkbook(f);
+      // Spreadsheets often carry scratch tabs: choose the sheet where the most pay lines can be read.
+      const best = w.sheets.map((s, i) => ({ i, n: applyMapping(s.data as any, client.config.mapping).lines.length })).sort((a, b) => b.n - a.n)[0];
+      setWb(w); setSheetIdx(best?.i ?? 0);
+    } catch { setErr("We couldn't open that file. Send an Excel (.xlsx) or CSV file."); setFile(null); }
+  };
+  const read = useMemo(() => {
+    if (!wb) return null;
+    const lines = applyMapping(wb.sheets[sheetIdx].data as any, client.config.mapping).lines;
+    const t = runTotals(lines);
+    const refs = new Set(lines.map((l) => l.employeeRef));
+    const known = new Map(staffList.map((e) => [e.employeeRef, e]));
+    const newPeople = [...refs].filter((r) => !known.has(r)).map((r) => { const l = lines.find((x) => x.employeeRef === r)!; return `${l.forename} ${l.surname}`.trim() || r; });
+    const missing = staffList.filter((e) => !e.leaveDate && !refs.has(e.employeeRef)).map((e) => `${e.forename} ${e.surname}`);
+    const hours = lines.reduce((a, l) => a + l.basicHours + l.overtimeHours, 0);
+    return { lines, t, people: refs.size, hours, newPeople, missing };
+  }, [wb, sheetIdx, staffList, client.config.mapping]);
+
+  const submit = async () => {
+    if (!file || !wb) return;
+    setBusy(true); setErr("");
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("sheet", JSON.stringify(wb.sheets[sheetIdx].data));
+    if (stated) fd.append("statedGross", stated);
+    const res = await fetch(`/api/runs/${run.id}/upload`, { method: "POST", body: fd });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) { setBusy(false); setErr(data.error ?? "Upload failed"); return; }
+    await onDone(); setBusy(false);
+  };
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[26px] font-bold tracking-tight">{run.version > 0 ? "Send a new version" : `Send this ${periodName(client.config?.payFrequency)}'s hours`}</h1>
+          {run.dataDueAt && run.version === 0 && <Deadline>Due {dueShort(run.dataDueAt)}</Deadline>}
+        </div>
+        {!wb ? (
+          <>
+            <Dropzone accept=".xlsx,.csv" onFiles={(fs) => pick(fs[0])} title="Drop your spreadsheet here, or click to choose it" hint="Excel or CSV, exactly as your system or your manager produces it" />
+            <p className="text-sm text-slate-500">Late change after you've sent it? Just send the whole sheet again. We keep every version, so nothing is lost.</p>
+          </>
+        ) : read && (
+          <div className="card p-6">
+            <div className="flex items-start gap-3">
+              <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${read.lines.length ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}><Tick /></span>
+              <div>
+                <div className="font-semibold">{read.lines.length ? `We read your file: ${file?.name}` : `We couldn't find the usual columns in ${file?.name}`}</div>
+                <div className="text-sm text-slate-500">{read.lines.length ? "Same layout as we have set up for you, so nothing to set up." : "Send it anyway and your payroll team will set it up, or choose another file."}</div>
+              </div>
+            </div>
+            {wb.sheets.length > 1 && (
+              <div className="mt-4 max-w-xs"><label className="label">Tab in your spreadsheet</label>
+                <select className="input" value={sheetIdx} onChange={(e) => setSheetIdx(Number(e.target.value))}>{wb.sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}</select>
+              </div>
+            )}
+            {read.lines.length > 0 && (
+              <>
+                <div className="mt-5 grid grid-cols-3 gap-3">
+                  <Fig label="People" value={read.people} />
+                  <Fig label="Hours worked" value={read.hours.toLocaleString("en-GB", { maximumFractionDigits: 2 })} />
+                  <Fig label="Gross pay" value={gbp(read.t.gross)} />
+                </div>
+                {(read.newPeople.length > 0 || read.missing.length > 0) && (
+                  <div className="mt-5 rounded-xl bg-slate-50 p-4 text-sm">
+                    <div className="mb-1.5 font-semibold">Compared with your staff list</div>
+                    <ul className="space-y-1 text-slate-600">
+                      {read.newPeople.length > 0 && <li>{read.newPeople.length} new {read.newPeople.length === 1 ? "person" : "people"}: {read.newPeople.join(", ")}. We'll ask for their details next.</li>}
+                      {read.missing.length > 0 && <li>{read.missing.length} {read.missing.length === 1 ? "person" : "people"} not on this sheet: {read.missing.slice(0, 6).join(", ")}{read.missing.length > 6 ? ` and ${read.missing.length - 6} more` : ""}. We'll ask you about {read.missing.length === 1 ? "them" : "each"} next.</li>}
+                    </ul>
+                  </div>
+                )}
+                <details className="mt-4 text-sm">
+                  <summary className="cursor-pointer text-slate-500">Check against your own total (optional)</summary>
+                  <div className="mt-2 max-w-xs"><input className="input" inputMode="decimal" placeholder="Your total gross pay, e.g. 75748.50" value={stated} onChange={(e) => setStated(e.target.value)} /></div>
+                </details>
+              </>
+            )}
+            {err && <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+            <div className="mt-6 flex flex-wrap gap-3">
+              <button className="btn-primary btn-lg" disabled={busy} onClick={submit}>{busy ? "Checking your payroll…" : "Check my payroll"}</button>
+              <button className="btn-ghost" onClick={() => { setWb(null); setFile(null); }}>Wrong file, choose again</button>
+              {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
+            </div>
+          </div>
+        )}
+        {err && !wb && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+      </div>
+      <aside className="card h-fit p-5 text-sm">
+        <h3 className="font-semibold">What happens to my file?</h3>
+        <p className="mt-2 text-slate-600">Only you and your payroll team at Ark Benefits can see it. We check it against your staff records and minimum wage rules, then show you anything that needs a decision.</p>
+        <p className="mt-2 text-slate-600">Nothing goes to payroll until you've sorted those and sent it.</p>
+      </aside>
+    </div>
+  );
+}
+
+function Fig({ label, value, hint }: { label: string; value: React.ReactNode; hint?: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-slate-200 p-4">
+      <div className="text-xs font-medium text-slate-500">{label}</div>
+      <div className="mt-1 text-xl font-semibold tabular-nums text-ink">{value}</div>
+      {hint && <div className="mt-0.5 text-xs text-slate-500">{hint}</div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Sort flagged items
+
+type Group = "must" | "details" | "confirm";
+function groupOf(i: any): Group {
+  if (i.severity === "blocker" && !answersFor(i.code, i.clearableBy).some((a) => a.form)) return "must";
+  if (answersFor(i.code, i.clearableBy).some((a) => a.form)) return "details";
+  return "confirm";
+}
+const GROUP_LABEL: Record<Group, { label: string; tone: string }> = {
+  must: { label: "Must fix", tone: "bg-rose-50 text-rose-700" },
+  details: { label: "Needs details", tone: "bg-brand-50 text-brand-700" },
+  confirm: { label: "Please confirm", tone: "bg-amber-50 text-amber-800" },
+};
+
+function SortItems({ d, reload, onResend }: { d: any; reload: () => Promise<void>; onResend: () => void }) {
+  const { run, issues } = d;
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const relevant = issues.filter((i: any) => i.severity !== "info" && (waitingOnClient(i) || i.clientAnswer || (i.clearableBy === "client" && i.status !== "open")));
+  const order: Record<Group, number> = { must: 0, details: 1, confirm: 2 };
+  relevant.sort((a: any, b: any) => order[groupOf(a)] - order[groupOf(b)]);
+  const left = relevant.filter(waitingOnClient).length;
+  const done = relevant.length - left;
+  const ours = issues.filter((i: any) => i.status === "open" && i.severity !== "info" && !relevant.includes(i));
+  const small = issues.filter((i: any) => i.severity === "info");
+  const people = run.totals?.employees ?? 0;
+
+  const send = async () => {
+    setBusy(true); setErr("");
+    try { await api(`/runs/${run.id}/submit`, { json: {} }); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-[26px] font-bold tracking-tight">{relevant.length ? `${relevant.length} thing${relevant.length > 1 ? "s" : ""} to sort before we run your payroll` : "Nothing to sort: your payroll checked out"}</h1>
+          <p className="mt-1 text-slate-600">Everything else checked out: {people} people, hours, holiday and minimum wage.</p>
+        </div>
+        {relevant.length > 0 && (
+          <div>
+            <div className="flex justify-between text-sm"><span className="font-medium">{done} of {relevant.length} sorted</span></div>
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${(done / relevant.length) * 100}%` }} /></div>
+          </div>
+        )}
+        {relevant.map((i: any) => <ItemCard key={i.id} issue={i} run={run} reload={reload} onResend={onResend} />)}
+
+        {ours.length > 0 && (
+          <div className="card p-5">
+            <div className="font-semibold">Your payroll team is handling {ours.length === 1 ? "one thing" : `${ours.length} things`}</div>
+            <ul className="mt-2 space-y-1 text-sm text-slate-600">{ours.map((i: any) => <li key={i.id}>{i.title}: {["MISSING_BANK", "BAD_BANK_FORMAT", "BANK_UNVERIFIED"].includes(i.code) ? "we'll do this with the employee directly." : "nothing for you to do."}</li>)}</ul>
+          </div>
+        )}
+        {small.length > 0 && (
+          <details className="card p-5">
+            <summary className="cursor-pointer font-semibold">{small.length} small thing{small.length > 1 ? "s" : ""} we noticed or fixed for you</summary>
+            <ul className="mt-2 space-y-1.5 text-sm text-slate-600">{small.map((i: any) => <li key={i.id}><span className="font-medium text-ink">{i.title}.</span> {i.detail}</li>)}</ul>
+          </details>
+        )}
+
+        <div className="card flex flex-wrap items-center justify-between gap-4 p-5">
+          <div className="text-sm text-slate-600">{left ? "Sort the items above first, or message us if you're stuck." : "All sorted. Send it and we'll run your payroll."}</div>
+          <button className="btn-primary btn-lg" disabled={left > 0 || busy} onClick={send}>{busy ? "Sending…" : "Send to Ark Benefits"}</button>
+        </div>
+        {err && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+      </div>
+      <aside className="space-y-4">
+        <div className="card p-5 text-sm">
+          <h3 className="font-semibold">Need to change the hours?</h3>
+          <p className="mt-2 text-slate-600">Send the whole sheet again. We re-check it and keep what you've already answered.</p>
+          <button className="btn-ghost mt-3 w-full" onClick={onResend}>Send a new version</button>
+        </div>
+        <div className="card p-5 text-sm">
+          <h3 className="font-semibold">Hours due</h3>
+          <p className="mt-1 text-slate-600">{dueShort(run.dataDueAt)}</p>
+          <p className="mt-3 text-xs text-slate-500">Staff paid {dayLong(run.payDate)}.</p>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function ItemCard({ issue: i, run, reload, onResend }: { issue: any; run: any; reload: () => Promise<void>; onResend: () => void }) {
+  const [form, setForm] = useState<ClientAnswer["form"] | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const g = groupOf(i);
+  const waiting = waitingOnClient(i);
+  const answers = answersFor(i.code, i.clearableBy);
+  const call = async (path: string, json: unknown) => {
+    setBusy(true); setErr("");
+    try { await api(path, { json }); setForm(null); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const choose = (a: ClientAnswer) => {
+    if (a.effect === "resend") return onResend();
+    if (a.form) return setForm(a.form);
+    return call(`/issues/${i.id}/answer`, { answer: a.label });
+  };
+  const sortedText = i.clientAnswer ?? i.resolution;
+  return (
+    <div className={`card p-5 ${waiting ? "" : "bg-slate-50/60"}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <span className={`pill ${GROUP_LABEL[g].tone}`}>{GROUP_LABEL[g].label}</span>
+          <h3 className="mt-2 font-semibold">{i.title}</h3>
+          {waiting && <p className="mt-1 text-sm text-slate-600">{i.detail}</p>}
+        </div>
+      </div>
+      {waiting && !form && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {answers.map((a, k) => <button key={a.label} disabled={busy} className={k === 0 && a.effect !== "resend" ? "btn-primary" : "btn-ghost"} onClick={() => choose(a)}>{a.label}</button>)}
+          {answers.length === 0 && <Link className="btn-ghost" to={`/clients/${run.clientId}/messages`}>Message us about this</Link>}
+        </div>
+      )}
+      {waiting && form === "starter" && <StarterForm issue={i} busy={busy} onCancel={() => setForm(null)} onSave={(v) => call(`/issues/${i.id}/starter`, v)} />}
+      {waiting && (form === "dob" || form === "ni") && <DetailForm kind={form} busy={busy} onCancel={() => setForm(null)} onSave={(v) => call(`/issues/${i.id}/details`, v)} />}
+      {!waiting && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <span className="flex items-center gap-2"><Tick /> Sorted: {sortedText}{i.clientAnswerBy ? `, by ${i.clientAnswerBy}` : ""}{i.clientAnswerAt ? `, ${dateTime(i.clientAnswerAt)}` : ""}.{i.code === "NOT_IN_MASTER" ? " Your payroll team will confirm the bank details with them." : ""}</span>
+          {i.status !== "signed_off" && <button className="text-xs font-semibold underline" disabled={busy} onClick={() => call(`/issues/${i.id}/unanswer`, {})}>Undo</button>}
+        </div>
+      )}
+      {err && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+    </div>
+  );
+}
+
+function StarterForm({ issue, busy, onSave, onCancel }: { issue: any; busy: boolean; onSave: (v: any) => void; onCancel: () => void }) {
+  const guess = /\(([^)]+)\)/.exec(issue.title)?.[1]?.split(" ") ?? [];
+  const [v, setV] = useState({ forename: guess[0] ?? "", surname: guess.slice(1).join(" "), dateOfBirth: "", niNumber: "", sortCode: "", accountNumber: "" });
+  const f = (k: keyof typeof v) => ({ value: v[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setV({ ...v, [k]: e.target.value }) });
+  return (
+    <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); onSave(v); }}>
+      <p className="text-xs text-slate-500">These go straight to your payroll team and are never shown in full again. We confirm bank details with the employee before paying them.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><label className="label">First name</label><input className="input" required {...f("forename")} /></div>
+        <div><label className="label">Last name</label><input className="input" required {...f("surname")} /></div>
+        <div><label className="label">Date of birth</label><input className="input" type="date" required {...f("dateOfBirth")} /></div>
+        <div><label className="label">NI number (if they have one)</label><input className="input" placeholder="QQ123456C" {...f("niNumber")} /></div>
+        <div><label className="label">Sort code</label><input className="input" inputMode="numeric" placeholder="00-00-00" required {...f("sortCode")} /></div>
+        <div><label className="label">Account number</label><input className="input" inputMode="numeric" placeholder="8 digits" required {...f("accountNumber")} /></div>
+      </div>
+      <div className="flex gap-2"><button className="btn-primary" disabled={busy}>Save details</button><button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button></div>
+    </form>
+  );
+}
+
+function DetailForm({ kind, busy, onSave, onCancel }: { kind: "dob" | "ni"; busy: boolean; onSave: (v: any) => void; onCancel: () => void }) {
+  const [val, setVal] = useState("");
+  return (
+    <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); onSave(kind === "dob" ? { dateOfBirth: val } : { niNumber: val }); }}>
+      <div><label className="label">{kind === "dob" ? "Date of birth" : "NI number"}</label><input className="input" required type={kind === "dob" ? "date" : "text"} placeholder={kind === "ni" ? "QQ123456C" : undefined} value={val} onChange={(e) => setVal(e.target.value)} /></div>
+      <button className="btn-primary" disabled={busy}>Save</button><button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------- With the bureau
+
+function Running({ d, onResend }: { d: any; onResend?: () => void }) {
+  const { run, client } = d;
+  const t = run.totals;
+  return (
+    <div className="space-y-5">
+      <section className="card p-7">
+        <h1 className="text-[26px] font-bold tracking-tight">We're running your payroll</h1>
+        <p className="mt-1.5 text-slate-600">Nothing for you to do. We'll ask you to approve it by {dueShort(run.approveBy)}, and staff are paid {dayLong(run.payDate)}.</p>
+        <div className="mt-6"><Tracker current={clientStep(run)} steps={[{ title: "Send hours", sub: "Done" }, { title: "Sort anything we flag", sub: "Done" }, { title: "Approve the payroll", sub: "We're running it" }, { title: "Staff paid", sub: dayShort(run.payDate) }]} /></div>
+      </section>
+      {t && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Fig label="People" value={t.employees} /><Fig label="Gross pay you sent" value={gbp(t.gross)} /><Fig label="Version" value={run.version} hint={run.sourceFileName} />
+        </div>
+      )}
+      <div className="card flex flex-wrap items-center justify-between gap-3 p-5 text-sm">
+        <span className="text-slate-600">Need to change something?{onResend ? " You can still send a new version." : " Message us and we'll sort it before pay day."}</span>
+        <div className="flex gap-2">
+          {onResend && <button className="btn-ghost" onClick={onResend}>Send a new version</button>}
+          <Link className="btn-ghost" to={`/clients/${client.id}/messages`}>Message us</Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Approve
+
+function Approve({ d, reload }: { d: any; reload: () => Promise<void> }) {
+  const { user } = useSession();
+  const { run, client, comparison } = d;
+  const [querying, setQuerying] = useState(false);
+  const [q, setQ] = useState("");
+  const [sent, setSent] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const rt = run.reconciliation?.totals;
+  const people = run.reconciliation?.rows.length ?? run.totals?.employees;
+  const gross = rt?.sageGross ?? run.totals?.gross;
+  const net = rt?.sageNet ?? (run.netPay ? Number(run.netPay) : null);
+  const erCost = rt ? rt.employerNic + rt.employerPension : null;
+  const pension = rt ? rt.employeePension + rt.employerPension : run.pensionTotal ? Number(run.pensionTotal) : null;
+  const hmrc = rt ? rt.paye + rt.employeeNic + rt.employerNic : null;
+  const approved = !!run.clientApprovedAt || run.status === "completed";
+  const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(""); try { await fn(); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
+  const changes: { text: string; amount?: string }[] = [];
+  if (comparison) {
+    if (comparison.joined.length) changes.push({ text: `${comparison.joined.length} new: ${comparison.joined.map((p: any) => p.name).join(", ")}` });
+    if (comparison.notPaid.length) changes.push({ text: `${comparison.notPaid.length} not paid this time: ${comparison.notPaid.map((p: any) => p.name).join(", ")}` });
+    const diff = comparison.grossNow - comparison.grossBefore;
+    if (comparison.grossBefore) changes.push({ text: `Gross pay ${diff >= 0 ? "up" : "down"} from ${gbp(comparison.grossBefore)} to ${gbp(comparison.grossNow)}`, amount: `${diff >= 0 ? "+" : ""}${((diff / comparison.grossBefore) * 100).toFixed(1)}%` });
+  }
+  const reports = d.documents.filter((x: any) => x.kind !== "source");
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-[26px] font-bold tracking-tight">{run.status === "completed" ? "Paid and filed" : approved ? "Approved. Thank you" : "Your payroll is ready to approve"}</h1>
+          {!approved && run.approveBy && <Deadline tone={new Date(run.approveBy) < new Date() ? "rose" : "amber"}>Approve by {dueShort(run.approveBy)}</Deadline>}
+        </div>
+        {approved && (
+          <div className="flex items-start gap-3 rounded-2xl bg-emerald-50 p-5 text-emerald-900">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Tick /></span>
+            <div><div className="font-semibold">Approved{run.clientApprovedBy ? ` by ${run.clientApprovedBy}` : ""}{run.clientApprovedAt ? `, ${dateTime(run.clientApprovedAt)}` : ""}</div><div className="text-sm">Staff {run.status === "completed" ? "were" : "will be"} paid on {dayLong(run.payDate)}. Payslips and reports are below.</div></div>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Fig label="People paid" value={people} />
+          <Fig label="Gross pay" value={gbp(gross)} />
+          <Fig label="Take-home to staff" value={gbp(net)} />
+          <Fig label="Total cost to you" value={erCost !== null ? gbp((gross ?? 0) + erCost) : "–"} hint={erCost !== null ? "incl. employer NI and pension" : undefined} />
+        </div>
+        {changes.length > 0 && (
+          <div className="card p-5">
+            <h3 className="font-semibold">What changed since last {periodName(client.config?.payFrequency)}</h3>
+            <ul className="mt-2 divide-y divide-slate-100 text-sm">{changes.map((c, k) => <li key={k} className="flex justify-between gap-4 py-2.5"><span>{c.text}</span>{c.amount && <span className="tabular-nums text-slate-500">{c.amount}</span>}</li>)}</ul>
+          </div>
+        )}
+        <div className="card p-5">
+          <h3 className="font-semibold">Money you need to have ready</h3>
+          <dl className="mt-2 divide-y divide-slate-100 text-sm">
+            <div className="flex justify-between py-2.5"><dt>Wages, leave your bank before {dayShort(run.payDate)}</dt><dd className="font-semibold tabular-nums">{gbp(net)}</dd></div>
+            {pension !== null && <div className="flex justify-between py-2.5"><dt>Pension contributions</dt><dd className="font-semibold tabular-nums">{gbp(pension)}</dd></div>}
+            {hmrc !== null && <div className="flex justify-between py-2.5"><dt>Tax and NI to HMRC, due {date(hmrcDue(run.payDate))}</dt><dd className="font-semibold tabular-nums">{gbp(hmrc)}</dd></div>}
+          </dl>
+        </div>
+        {!approved && (
+          <div className="card p-5">
+            {querying ? (
+              sent ? <p className="text-sm text-emerald-800">Sent. Your payroll team sees it straight away and will be in touch before pay day.</p> : (
+                <div>
+                  <label className="label">What isn't right?</label>
+                  <textarea className="input h-24" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Maria's tronc looks too low" autoFocus />
+                  <div className="mt-3 flex gap-2">
+                    <button className="btn-primary" disabled={busy || q.trim().length < 3} onClick={() => act(async () => { await api(`/runs/${run.id}/query`, { json: { body: q } }); setSent(true); })}>Send to Ark Benefits</button>
+                    <button className="btn-ghost" onClick={() => setQuerying(false)}>Cancel</button>
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <p className="max-w-md text-sm text-slate-600">Approving confirms these figures, {user?.name.split(" ")[0]}. We then pay your staff and report to HMRC.</p>
+                <div className="flex gap-2">
+                  <button className="btn-ghost" onClick={() => setQuerying(true)}>Something's not right</button>
+                  <button className="btn-go btn-lg" disabled={busy} onClick={() => act(() => api(`/runs/${run.id}/client-approve`, { json: {} }))}>Approve payroll</button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {err && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+      </div>
+      <aside className="space-y-4">
+        <div className="card p-5">
+          <h3 className="mb-3 font-semibold">Payslips and reports</h3>
+          {reports.length ? <Documents run={run} docs={reports} staff={false} reload={reload} /> : <p className="text-sm text-slate-500">Your payroll team will add them here.</p>}
+        </div>
+        <details className="card p-5 text-sm"><summary className="cursor-pointer font-semibold">Messages about this payroll</summary><div className="mt-3"><Messages clientId={client.id} runId={run.id} /></div></details>
+      </aside>
+    </div>
+  );
+}

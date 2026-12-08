@@ -49,6 +49,9 @@ export const payRuns = pgTable("pay_runs", {
   periodStart: date("period_start").notNull(),
   periodEnd: date("period_end").notNull(),
   payDate: date("pay_date").notNull(),
+  /** Deadlines shown to the client and used to sort the staff work queue. */
+  dataDueAt: timestamp("data_due_at", { withTimezone: true }),
+  approveBy: timestamp("approve_by", { withTimezone: true }),
   status: text("status", { enum: RUN_STATUSES }).default("awaiting_data").notNull(),
   sourceFileName: text("source_file_name"),
   sourceFileKey: text("source_file_key"),
@@ -87,6 +90,10 @@ export const issues = pgTable("issues", {
   resolution: text("resolution"),
   resolvedBy: text("resolved_by"),
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  /** The client's set answer ("Has left", "Details supplied"…). On bureau items it informs sign-off but does not close the item. */
+  clientAnswer: text("client_answer"),
+  clientAnswerBy: text("client_answer_by"),
+  clientAnswerAt: timestamp("client_answer_at", { withTimezone: true }),
 }, (t) => [index("issues_run").on(t.payRunId)]);
 
 export const messages = pgTable("messages", {

@@ -1,47 +1,63 @@
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useSession } from "../session";
 import { api } from "../api";
 
-export function Logo() {
+export function Logo({ dark }: { dark?: boolean }) {
   return (
-    <div className="flex items-center gap-2">
-      <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-indigo-600 text-sm font-black text-white shadow">P</div>
-      <span className="text-lg font-bold tracking-tight text-ink">Paybase</span>
+    <div className="flex items-center gap-2.5">
+      <div className={`flex h-8 w-8 items-center justify-center rounded-[9px] font-bold text-white ${dark ? "bg-brand-500" : "bg-brand-600"}`}>P</div>
+      <span className={`text-[17px] font-bold ${dark ? "text-white" : "text-ink"}`}>Paybase</span>
     </div>
   );
 }
 
+/** Two looks on one system: a light header for clients, a dark one for bureau staff, so nobody mistakes which side they are on. */
 export function Layout() {
   const { user, setUser } = useSession();
   const nav = useNavigate();
-  const link = ({ isActive }: { isActive: boolean }) => `rounded-lg px-3 py-2 text-sm font-medium ${isActive ? "bg-brand-50 text-brand-700" : "text-slate-600 hover:bg-slate-100"}`;
+  const staff = user?.role === "staff";
+  const [clientName, setClientName] = useState("");
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (user?.role === "client" && user.clientId) {
+      api(`/clients/${user.clientId}`).then((c) => setClientName(c.name));
+      api(`/clients/${user.clientId}/messages`).then((ms: any[]) => { const last = ms[ms.length - 1]; setUnread(last && last.authorRole === "staff" ? 1 : 0); });
+    }
+  }, [user]);
+  const signOut = async () => { await api("/logout", { json: {} }); setUser(null); nav("/login"); };
+  const link = ({ isActive }: { isActive: boolean }) =>
+    staff
+      ? `rounded-lg px-3 py-2.5 text-sm ${isActive ? "bg-slate-700 font-semibold text-white" : "text-slate-300 hover:text-white"}`
+      : `rounded-lg px-3 py-2.5 text-sm ${isActive ? "bg-brand-50 font-semibold text-brand-600" : "text-slate-700 hover:bg-slate-100"}`;
+  const cid = user?.clientId;
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/80 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-3">
-          <div className="flex items-center gap-8">
-            <Logo />
-            <nav className="flex gap-1">
-              <NavLink to="/" end className={link}>{user?.role === "staff" ? "Dashboard" : "Home"}</NavLink>
-              {user?.role === "client" && user.clientId && (
-                <>
-                  <NavLink to={`/clients/${user.clientId}/messages`} className={link}>Messages</NavLink>
-                  <NavLink to={`/clients/${user.clientId}/invoices`} className={link}>Invoices</NavLink>
-                  <NavLink to={`/clients/${user.clientId}/employees`} className={link}>Employees</NavLink>
-                </>
-              )}
-            </nav>
-          </div>
+      <header className={staff ? "bg-[#101828]" : "border-b border-slate-200 bg-white"}>
+        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-6 px-6 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="text-right">
-              <div className="text-sm font-semibold">{user?.name}</div>
-              <div className="text-xs text-slate-500">{user?.role === "staff" ? "Bureau staff" : "Client"}</div>
-            </div>
-            <button className="btn-ghost" onClick={async () => { await api("/logout", { json: {} }); setUser(null); nav("/login"); }}>Sign out</button>
+            <Logo dark={staff} />
+            <span className={`border-l pl-3 text-sm ${staff ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-600"}`}>{staff ? "Ark Benefits bureau" : clientName}</span>
+          </div>
+          <nav className="flex flex-grow flex-wrap gap-1">
+            <NavLink to="/" end className={link}>{staff ? "Today" : "Home"}</NavLink>
+            {staff && <NavLink to="/clients" end className={link}>Clients</NavLink>}
+            {!staff && cid && (
+              <>
+                <NavLink to={`/clients/${cid}/runs`} className={link}>Pay history</NavLink>
+                <NavLink to={`/clients/${cid}/employees`} className={link}>People</NavLink>
+                <NavLink to={`/clients/${cid}/messages`} className={link}>Messages{unread > 0 && <span className="ml-1.5 rounded-full bg-brand-600 px-1.5 text-xs text-white">{unread}</span>}</NavLink>
+                <NavLink to={`/clients/${cid}/invoices`} className={link}>Documents and invoices</NavLink>
+              </>
+            )}
+          </nav>
+          <div className="flex items-center gap-3">
+            <span className={`text-sm ${staff ? "text-slate-300" : "text-slate-700"}`}>{user?.name}</span>
+            <button className={staff ? "rounded-lg px-3 py-2 text-sm text-slate-300 hover:text-white" : "btn-ghost"} onClick={signOut}>Sign out</button>
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-6 py-8"><Outlet /></main>
+      <main className="mx-auto max-w-[1240px] px-6 py-8"><Outlet /></main>
     </div>
   );
 }

@@ -20,7 +20,7 @@ export function StaffDashboard() {
     <div className="space-y-8">
       <div className="flex items-end justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Good {new Date().getHours() < 12 ? "morning" : "afternoon"}</h1>
+          <h1 className="text-2xl font-bold">Clients and pay runs</h1>
           <p className="text-slate-500">{active.length} payrolls in progress, {needsUs.length} need the bureau, {dueSoon.length} pay within 5 days.</p>
         </div>
       </div>
@@ -67,7 +67,7 @@ export function StaffDashboard() {
                   <td className="td capitalize">{c.payFrequency}</td>
                   <td className="td">{c.latestRun ? `${c.latestRun.label} · pays ${date(c.latestRun.payDate)}` : "–"}</td>
                   <td className="td">{c.latestRun && <StatusPill status={c.latestRun.status} />}</td>
-                  <td className="td text-right"><Link className="text-sm font-semibold text-brand-600" to={`/clients/${c.id}`}>Open →</Link></td>
+                  <td className="td text-right"><Link className="text-sm font-semibold text-brand-600" to={`/clients/${c.id}`}>Open</Link></td>
                 </tr>
               ))}
             </tbody>

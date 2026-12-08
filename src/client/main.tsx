@@ -9,6 +9,7 @@ import { StaffDashboard } from "./pages/StaffDashboard";
 import { ClientPage } from "./pages/ClientPage";
 import { RunPage } from "./pages/RunPage";
 import { ClientHome } from "./pages/ClientHome";
+import { StaffToday } from "./pages/staff/StaffToday";
 
 function Protected() {
   const { user, loading } = useSession();
@@ -19,7 +20,7 @@ function Protected() {
 
 function Home() {
   const { user } = useSession();
-  return user?.role === "staff" ? <StaffDashboard /> : <ClientHome />;
+  return user?.role === "staff" ? <StaffToday /> : <ClientHome />;
 }
 
 createRoot(document.getElementById("root")!).render(
@@ -30,6 +31,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/login" element={<Login />} />
           <Route element={<Protected />}>
             <Route path="/" element={<Home />} />
+            <Route path="/clients" element={<StaffDashboard />} />
             <Route path="/clients/:id" element={<ClientPage />} />
             <Route path="/clients/:id/:tab" element={<ClientPage />} />
             <Route path="/runs/:id" element={<RunPage />} />

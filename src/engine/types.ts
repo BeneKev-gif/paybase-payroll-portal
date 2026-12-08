@@ -112,6 +112,8 @@ export interface Employee {
   leaveDate?: string | null;
   /** Holiday hours accrued and not yet taken, at the start of this pay period. Null if unknown. */
   holidayBalanceHours?: number | null;
+  /** Bank details came from the client and nobody at the bureau has confirmed them with the employee yet. */
+  bankUnverified?: boolean;
 }
 
 export type Severity = "blocker" | "warning" | "info";

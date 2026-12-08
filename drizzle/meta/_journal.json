@@ -22,6 +22,13 @@
       "when": 1796660859302,
       "tag": "0002_right_hex",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796721658149,
+      "tag": "0003_whole_layla_miller",
+      "breakpoints": true
     }
   ]
 }

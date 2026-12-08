@@ -8,9 +8,10 @@ import * as schema from "./db/schema";
 import { clients, users, employees, payRuns, issues, messages, documents, invoices, auditLog, type RunStatus } from "./db/schema";
 import { canAccessClient, endSession, requireStaff, requireUser, startSession, verifyPassword, type SessionUser } from "./auth";
 import type { AppEnv } from "./types";
+import type { PayLine } from "../src/engine";
 import {
   applyMapping, runChecks, totals, buildSageLines, sageCsv, sageTotal, checkBankFile,
-  evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, reconcile, type Employee, type ClientConfig, type Sheet, type PaymentSummaryRow,
+  evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, answersFor, waitingOnClient, lineGross, reconcile, type Employee, type ClientConfig, type Sheet, type PaymentSummaryRow,
 } from "../src/engine";
 
 const app = new Hono<AppEnv>();
@@ -57,6 +58,7 @@ const toEngineEmployee = (e: typeof employees.$inferSelect): Employee => ({
   employeeRef: e.employeeRef, forename: e.forename, surname: e.surname, dateOfBirth: e.dateOfBirth, niNumber: e.niNumber,
   sortCode: e.sortCode, accountNumber: e.accountNumber, isApprentice: e.isApprentice, apprenticeStartDate: e.apprenticeStartDate,
   startDate: e.startDate, leaveDate: e.leaveDate, holidayBalanceHours: e.holidayBalanceHours,
+  bankUnverified: !!e.sortCode && !e.bankVerifiedBy && String((e.details as Record<string, string> | null)?.addedBy ?? "").includes("(client)"),
 });
 /** Bank details are masked for everyone except in the bureau's own verification screen. */
 const maskEmployee = (e: typeof employees.$inferSelect, full = false) => ({
@@ -160,16 +162,122 @@ app.post("/api/clients/:id/employees/import-sage", requireStaff, async (c) => {
   return c.json({ created, updated });
 });
 
+/** Default deadlines: hours due 4 days before pay day at 12:00, approval the day before at 15:00 (UK time, winter offset). */
+function defaultDeadlines(payDate: string, dataDueAt?: string, approveBy?: string) {
+  const at = (days: number, hh: string) => { const d = new Date(`${payDate}T${hh}:00Z`); d.setUTCDate(d.getUTCDate() - days); return d; };
+  return { dataDueAt: dataDueAt ? new Date(dataDueAt) : at(4, "12:00"), approveBy: approveBy ? new Date(approveBy) : at(1, "15:00") };
+}
+
+/** Client (or staff) picks a set answer for a flagged item. Client-clearable items close; bureau items keep waiting for sign-off. */
+app.post("/api/issues/:id/answer", async (c) => {
+  const body = z.object({ answer: z.string().min(1).max(200) }).parse(await c.req.json());
+  const db = c.get("db");
+  const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
+  if (!iss) return c.json({ error: "Not found" }, 404);
+  const run = await loadRun(c, iss.payRunId);
+  if (!run) return c.json({ error: "Not found" }, 404);
+  if (!["client_fixing", "bureau_review"].includes(run.status)) return c.json({ error: "This payroll is already being processed. Message us to change it." }, 409);
+  const allowed = answersFor(iss.code, iss.clearableBy).filter((a) => a.effect === "answer").map((a) => a.label);
+  if (!allowed.includes(body.answer)) return c.json({ error: "That answer isn't available for this item" }, 400);
+  const u = c.get("user");
+  const closes = iss.clearableBy === "client" && iss.severity !== "blocker";
+  await db.update(issues).set({
+    clientAnswer: body.answer, clientAnswerBy: u.name, clientAnswerAt: new Date(),
+    ...(closes ? { status: "accepted" as const, resolution: body.answer, resolvedBy: `${u.name} (${u.role})`, resolvedAt: new Date() } : {}),
+  }).where(eq(issues.id, iss.id));
+  await audit(c, `Answered: ${iss.title}`, { clientId: run.clientId, payRunId: run.id }, { answer: body.answer });
+  return c.json({ ok: true, closed: closes });
+});
+
+app.post("/api/issues/:id/unanswer", async (c) => {
+  const db = c.get("db");
+  const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
+  if (!iss) return c.json({ error: "Not found" }, 404);
+  const run = await loadRun(c, iss.payRunId);
+  if (!run || !["client_fixing", "bureau_review"].includes(run.status)) return c.json({ error: "Not found" }, 404);
+  if (iss.status === "signed_off") return c.json({ error: "Already signed off by the bureau" }, 409);
+  await db.update(issues).set({ clientAnswer: null, clientAnswerBy: null, clientAnswerAt: null, status: "open", resolution: null, resolvedBy: null, resolvedAt: null }).where(eq(issues.id, iss.id));
+  await audit(c, `Answer undone: ${iss.title}`, { clientId: run.clientId, payRunId: run.id });
+  return c.json({ ok: true });
+});
+
+/**
+ * New starter details from the client. Only creates an employee who does not exist yet: a client can never change an
+ * existing employee's bank details here (mandate fraud). Bank details stay unverified until the bureau signs off.
+ */
+app.post("/api/issues/:id/starter", async (c) => {
+  const body = z.object({
+    forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    niNumber: z.string().max(13).optional().default(""), sortCode: z.string().max(10), accountNumber: z.string().max(12), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  }).parse(await c.req.json());
+  const db = c.get("db");
+  const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
+  if (!iss || iss.code !== "NOT_IN_MASTER" || !iss.employeeRef) return c.json({ error: "Not found" }, 404);
+  const run = await loadRun(c, iss.payRunId);
+  if (!run || !["client_fixing", "bureau_review"].includes(run.status)) return c.json({ error: "Not found" }, 404);
+  const sc = body.sortCode.replace(/\D/g, ""), acc = body.accountNumber.replace(/\D/g, "");
+  if (sc.length !== 6 || acc.length !== 8) return c.json({ error: "Sort code needs 6 digits and account number 8 digits" }, 400);
+  const ni = body.niNumber.replace(/\s/g, "").toUpperCase();
+  if (ni && !/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. QQ123456C)" }, 400);
+  const [exists] = await db.select({ id: employees.id }).from(employees).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, iss.employeeRef)));
+  if (exists) return c.json({ error: "This employee already exists. Message us to change their details." }, 409);
+  const u = c.get("user");
+  await db.insert(employees).values({ clientId: run.clientId, employeeRef: iss.employeeRef, forename: body.forename, surname: body.surname, dateOfBirth: body.dateOfBirth,
+    niNumber: ni || null, sortCode: sc, accountNumber: acc, startDate: body.startDate ?? run.periodStart, bankVerifiedBy: null, details: { addedBy: `${u.name} (${u.role})` } });
+  await db.update(issues).set({ clientAnswer: "New starter: details supplied", clientAnswerBy: u.name, clientAnswerAt: new Date() }).where(eq(issues.id, iss.id));
+  await audit(c, `New starter details supplied for ${iss.employeeRef}`, { clientId: run.clientId, payRunId: run.id }, { employeeRef: iss.employeeRef, bank: "supplied, not verified" });
+  return c.json({ ok: true });
+});
+
+/** Fill a missing date of birth or NI number. Only fills blanks; changing existing details goes through the bureau. */
+app.post("/api/issues/:id/details", async (c) => {
+  const body = z.object({ dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), niNumber: z.string().max(13).optional() }).parse(await c.req.json());
+  const db = c.get("db");
+  const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
+  if (!iss || !iss.employeeRef) return c.json({ error: "Not found" }, 404);
+  const run = await loadRun(c, iss.payRunId);
+  if (!run || !["client_fixing", "bureau_review"].includes(run.status)) return c.json({ error: "Not found" }, 404);
+  const [emp] = await db.select().from(employees).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, iss.employeeRef)));
+  if (!emp) return c.json({ error: "Not found" }, 404);
+  const set: Record<string, unknown> = {};
+  if (body.dateOfBirth && !emp.dateOfBirth) set.dateOfBirth = body.dateOfBirth;
+  if (body.niNumber) {
+    const ni = body.niNumber.replace(/\s/g, "").toUpperCase();
+    if (!/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. QQ123456C)" }, 400);
+    if (!emp.niNumber || iss.code === "BAD_NI") set.niNumber = ni;
+  }
+  if (!Object.keys(set).length) return c.json({ error: "Those details are already on record. Message us to change them." }, 409);
+  await db.update(employees).set({ ...set, updatedAt: new Date() }).where(eq(employees.id, emp.id));
+  const u = c.get("user");
+  const label = set.dateOfBirth ? "Date of birth supplied" : "NI number supplied";
+  const closes = iss.clearableBy === "client" && iss.severity !== "blocker";
+  await db.update(issues).set({ clientAnswer: label, clientAnswerBy: u.name, clientAnswerAt: new Date(),
+    ...(closes ? { status: "accepted" as const, resolution: label, resolvedBy: `${u.name} (${u.role})`, resolvedAt: new Date() } : {}) }).where(eq(issues.id, iss.id));
+  await audit(c, `${label} for ${iss.employeeRef}`, { clientId: run.clientId, payRunId: run.id }, { fields: Object.keys(set) });
+  return c.json({ ok: true });
+});
+
+/** Client: "Something's not right" on the reports. Goes to the run's message thread and the staff work queue. */
+app.post("/api/runs/:id/query", async (c) => {
+  const run = await loadRun(c, c.req.param("id")!);
+  if (!run) return c.json({ error: "Not found" }, 404);
+  const { body } = z.object({ body: z.string().min(3).max(5000) }).parse(await c.req.json());
+  const u = c.get("user");
+  await c.get("db").insert(messages).values({ clientId: run.clientId, payRunId: run.id, authorName: u.name, authorRole: u.role, kind: "message", body });
+  await audit(c, "Client queried the payroll reports", { clientId: run.clientId, payRunId: run.id });
+  return c.json({ ok: true });
+});
+
 // ---------- Pay runs ----------
 app.get("/api/clients/:id/runs", async (c) => {
   if (!canAccessClient(c.get("user"), c.req.param("id")!)) return c.json({ error: "Not found" }, 404);
-  return c.json(await c.get("db").select({ id: payRuns.id, label: payRuns.label, status: payRuns.status, payDate: payRuns.payDate, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, totals: payRuns.totals })
+  return c.json(await c.get("db").select({ id: payRuns.id, label: payRuns.label, status: payRuns.status, payDate: payRuns.payDate, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, totals: payRuns.totals, netPay: payRuns.netPay, dataDueAt: payRuns.dataDueAt, approveBy: payRuns.approveBy, clientApprovedAt: payRuns.clientApprovedAt })
     .from(payRuns).where(eq(payRuns.clientId, c.req.param("id")!)).orderBy(desc(payRuns.payDate)));
 });
 
 app.post("/api/clients/:id/runs", requireStaff, async (c) => {
-  const body = z.object({ label: z.string().min(1), periodStart: z.string(), periodEnd: z.string(), payDate: z.string() }).parse(await c.req.json());
-  const [run] = await c.get("db").insert(payRuns).values({ ...body, clientId: c.req.param("id")! }).returning();
+  const body = z.object({ label: z.string().min(1), periodStart: z.string(), periodEnd: z.string(), payDate: z.string(), dataDueAt: z.string().optional(), approveBy: z.string().optional() }).parse(await c.req.json());
+  const [run] = await c.get("db").insert(payRuns).values({ ...body, clientId: c.req.param("id")!, ...defaultDeadlines(body.payDate, body.dataDueAt, body.approveBy) }).returning();
   await audit(c, "Pay run created", { clientId: run.clientId, payRunId: run.id }, body);
   return c.json(run);
 });
@@ -187,7 +295,78 @@ app.get("/api/runs/:id", async (c) => {
     run: { ...run, lines: undefined }, client: { id: cl.id, name: cl.name, config: cl.config }, issues: iss,
     documents: docs.filter((d) => isStaff || d.visibleToClient), audit: log,
     lineCount: run.lines?.length ?? 0,
+    comparison: await compareWithPrevious(c, run),
   });
+});
+
+/** What changed since the last completed payroll: people in and out, gross. Shown to the client before approval. */
+async function compareWithPrevious(c: any, run: typeof payRuns.$inferSelect) {
+  if (!run.lines) return null;
+  const prevs = await c.get("db").select().from(payRuns).where(and(eq(payRuns.clientId, run.clientId), eq(payRuns.status, "completed"))).orderBy(desc(payRuns.payDate));
+  const prev = (prevs as (typeof payRuns.$inferSelect)[]).find((r) => r.payDate < run.payDate && r.lines);
+  if (!prev?.lines) return null;
+  const names = (ls: PayLine[]) => new Map(ls.map((l) => [l.employeeRef, `${l.forename} ${l.surname}`.trim()]));
+  const now = names(run.lines), before = names(prev.lines);
+  const gross = (ls: PayLine[]) => round2(ls.reduce((a, l) => a + lineGross(l), 0));
+  return {
+    label: prev.label, payDate: prev.payDate, grossBefore: gross(prev.lines), grossNow: gross(run.lines), peopleBefore: before.size, peopleNow: now.size,
+    joined: [...now].filter(([r]) => !before.has(r)).map(([ref, name]) => ({ ref, name })),
+    notPaid: [...before].filter(([r]) => !now.has(r)).map(([ref, name]) => ({ ref, name })),
+  };
+}
+
+/**
+ * Staff work queue: every open payroll sorted into "needs you", "waiting on client" and "on track",
+ * with the reason in plain words and the next deadline. Client messages waiting for a reply count as "needs you".
+ */
+app.get("/api/work", requireStaff, async (c) => {
+  const db = c.get("db");
+  const cls = await db.select({ id: clients.id, name: clients.name }).from(clients);
+  const name = (id: string) => cls.find((x) => x.id === id)?.name ?? "";
+  const runs = (await db.select().from(payRuns).orderBy(asc(payRuns.payDate))) as (typeof payRuns.$inferSelect)[];
+  const allIssues = await db.select({ payRunId: issues.payRunId, version: issues.version, status: issues.status, severity: issues.severity, clearableBy: issues.clearableBy, clientAnswer: issues.clientAnswer }).from(issues);
+  const msgs = await db.select().from(messages).orderBy(asc(messages.createdAt));
+  const items: { bucket: "needs_you" | "waiting" | "on_track"; kind: string; clientId: string; clientName: string; runId?: string; label?: string; payDate?: string; reason: string; due?: string | null; action: string; urgent?: boolean }[] = [];
+  const today = new Date().toISOString().slice(0, 10);
+  const soon = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  for (const r of runs) {
+    if (r.status === "completed" && r.payDate < new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)) continue;
+    const iss = allIssues.filter((i) => i.payRunId === r.id && i.version === r.version && i.severity !== "info");
+    const open = iss.filter((i) => i.status === "open");
+    const base = { clientId: r.clientId, clientName: name(r.clientId), runId: r.id, label: r.label, payDate: r.payDate, urgent: r.status !== "completed" && r.payDate <= soon };
+    const due = (d: Date | null) => (d ? d.toISOString() : null);
+    switch (r.status) {
+      case "awaiting_data": items.push({ ...base, bucket: "waiting", kind: "run", reason: "Hours not sent yet", due: due(r.dataDueAt), action: "Nudge" }); break;
+      case "client_fixing": {
+        const clientOpen = open.filter((i) => i.clearableBy === "client").length;
+        items.push({ ...base, bucket: "waiting", kind: "run", reason: clientOpen ? `Client sorting flagged items: ${iss.length - clientOpen} of ${iss.length} done` : "Client has sorted everything but not sent it yet", due: due(r.dataDueAt), action: "View" }); break;
+      }
+      case "bureau_review": {
+        const blockers = open.length;
+        items.push({ ...base, bucket: "needs_you", kind: "run", reason: blockers ? `Client sent it. ${blockers} must-fix item${blockers > 1 ? "s" : ""} for you to sign off` : "Client sent it. Nothing left to sign off: approve for Sage", action: blockers ? "Review" : "Approve" }); break;
+      }
+      case "approved_for_processing": items.push({ ...base, bucket: "needs_you", kind: "run", reason: "Ready to process in Sage", action: "Process now" }); break;
+      case "processing": {
+        const rec = r.reconciliation;
+        const bad = rec ? rec.rows.filter((x) => x.statuses[0] !== "ok").length + rec.unmatchedBankPayments.length : 0;
+        items.push({ ...base, bucket: "needs_you", kind: "run", reason: !rec ? "In Sage: drop in Sage's reports when done" : bad ? `Sage doesn't match what the client approved: ${bad} difference${bad > 1 ? "s" : ""}` : "Sage matches. Send to the client for approval", action: bad ? "See the differences" : "Continue", urgent: base.urgent || bad > 0 }); break;
+      }
+      case "awaiting_client_approval":
+        if (r.clientApprovedAt) items.push({ ...base, bucket: "needs_you", kind: "run", reason: "Client approved. Pay, file and close", action: "Close" });
+        else items.push({ ...base, bucket: "waiting", kind: "run", reason: "Waiting for the client to approve", due: due(r.approveBy), action: "View" });
+        break;
+      case "completed": items.push({ ...base, bucket: "on_track", kind: "run", reason: `Paid ${r.payDate}`, action: "View", urgent: false }); break;
+    }
+  }
+  // Client messages with no staff reply after them.
+  for (const cl of cls) {
+    const thread = msgs.filter((m) => m.clientId === cl.id);
+    const last = thread[thread.length - 1];
+    if (last && last.authorRole === "client") items.push({ bucket: "needs_you", kind: "message", clientId: cl.id, clientName: cl.name, runId: last.payRunId ?? undefined, reason: `Client asked: "${last.body.slice(0, 120)}"`, action: "Reply", due: null });
+  }
+  const order = (i: (typeof items)[number]) => `${i.urgent ? 0 : 1}${i.payDate ?? "9999"}`;
+  items.sort((a, b) => order(a).localeCompare(order(b)));
+  return c.json({ today, items });
 });
 
 app.get("/api/runs/:id/lines", async (c) => {
@@ -223,11 +402,12 @@ app.post("/api/runs/:id/upload", async (c) => {
   // Carry forward earlier decisions on identical issues so people do not re-confirm the same thing after a re-upload.
   const previous = await db.select().from(issues).where(and(eq(issues.payRunId, run.id), eq(issues.version, run.version)));
   const key = (i: { code: string; employeeRef?: string | null; title: string }) => `${i.code}|${i.employeeRef ?? ""}|${i.title}`;
-  const decided = new Map(previous.filter((p) => p.status !== "open").map((p) => [key(p), p]));
+  const decided = new Map(previous.filter((p) => p.status !== "open" || p.clientAnswer).map((p) => [key(p), p]));
   if (found.length) await db.insert(issues).values(found.map((i) => {
     const prev = decided.get(key(i));
     return { payRunId: run.id, version, code: i.code, severity: i.severity, clearableBy: i.clearableBy, employeeRef: i.employeeRef ?? null, rowNumbers: i.rowNumbers ?? null, title: i.title, detail: i.detail,
-      status: prev?.status ?? "open", resolution: prev?.resolution ?? null, resolvedBy: prev?.resolvedBy ?? null, resolvedAt: prev?.resolvedAt ?? null };
+      status: prev?.status ?? "open", resolution: prev?.resolution ?? null, resolvedBy: prev?.resolvedBy ?? null, resolvedAt: prev?.resolvedAt ?? null,
+      clientAnswer: prev?.clientAnswer ?? null, clientAnswerBy: prev?.clientAnswerBy ?? null, clientAnswerAt: prev?.clientAnswerAt ?? null };
   }));
 
   await db.update(payRuns).set({ version, lines: mapped.lines, totals: totals(mapped.lines, statedGross), clientStatedGross: statedGross?.toFixed(2) ?? null,
@@ -251,6 +431,8 @@ app.post("/api/issues/:id/resolve", async (c) => {
   if (body.action === "signoff" && u.role !== "staff") return c.json({ error: "Only the bureau can sign off" }, 403);
   const status = body.action === "reopen" ? "open" : body.action === "accept" ? "accepted" : "signed_off";
   await db.update(issues).set({ status, resolution: body.reason ?? null, resolvedBy: body.action === "reopen" ? null : `${u.name} (${u.role})`, resolvedAt: body.action === "reopen" ? null : new Date() }).where(eq(issues.id, iss.id));
+  if (status === "signed_off" && ["BANK_UNVERIFIED", "NOT_IN_MASTER"].includes(iss.code) && iss.employeeRef)
+    await db.update(employees).set({ bankVerifiedBy: `${u.name}: ${body.reason}`, updatedAt: new Date() }).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, iss.employeeRef)));
   await audit(c, `Issue ${status}: ${iss.title}`, { clientId: run.clientId, payRunId: run.id }, { reason: body.reason });
   return c.json({ ok: true });
 });
@@ -260,8 +442,8 @@ app.post("/api/runs/:id/submit", async (c) => {
   const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
   if (run.status !== "client_fixing") return c.json({ error: "Nothing to submit" }, 409);
-  const open = (await currentIssues(c, run)).filter((i: any) => i.status === "open" && i.clearableBy === "client" && i.severity !== "info");
-  if (open.length) return c.json({ error: `${open.length} item(s) still need fixing or accepting` }, 409);
+  const open = (await currentIssues(c, run)).filter((i: any) => waitingOnClient(i));
+  if (open.length) return c.json({ error: `${open.length} item(s) still need sorting first` }, 409);
   await setStatus(c, run, "bureau_review");
   return c.json({ ok: true });
 });
@@ -361,6 +543,13 @@ app.post("/api/runs/:id/sage-summary", requireStaff, async (c) => {
 app.post("/api/runs/:id/send-for-approval", requireStaff, async (c) => {
   const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
+  if (run.status !== "processing") return c.json({ error: "This payroll isn't being processed" }, 409);
+  const body = z.object({ force: z.boolean().optional(), reason: z.string().optional() }).parse(await c.req.json().catch(() => ({})));
+  // Don't let the client approve figures that don't tie to Sage, unless a named person records why.
+  if (!run.reconciliation?.ok) {
+    if (!body.force || !body.reason || body.reason.trim().length < 5) return c.json({ error: run.reconciliation ? "Sage doesn't match what the client approved yet" : "Drop in Sage's reports first" }, 409);
+    await audit(c, "Sent for approval without a clean reconciliation", { clientId: run.clientId, payRunId: run.id }, { reason: body.reason });
+  }
   await c.get("db").update(documents).set({ visibleToClient: true }).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "report")));
   await setStatus(c, run, "awaiting_client_approval");
   return c.json({ ok: true });

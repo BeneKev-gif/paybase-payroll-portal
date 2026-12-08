@@ -106,6 +106,8 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
         const sc = emp.sortCode.replace(/\D/g, ""), acc = emp.accountNumber.replace(/\D/g, "");
         if (sc.length !== 6 || acc.length !== 8) issues.push({ code: "BAD_BANK_FORMAT", severity: "blocker", clearableBy: "bureau", employeeRef: ref,
           title: `Bank details for ${ref} are the wrong length`, detail: `Sort code has ${sc.length} digits (needs 6), account number has ${acc.length} (needs 8). Often caused by a spreadsheet dropping leading zeros.` });
+        else if (emp.bankUnverified) issues.push({ code: "BANK_UNVERIFIED", severity: "blocker", clearableBy: "bureau", employeeRef: ref,
+          title: `Confirm bank details for ${name}`, detail: "Supplied through the portal, not yet confirmed with the employee. Call them on a number you already hold before paying (stops payment-diversion fraud)." });
       }
       if (!emp.dateOfBirth) issues.push({ code: "MISSING_DOB", severity: "warning", clearableBy: "client", employeeRef: ref, title: `No date of birth for ${ref} (${name})`, detail: "Needed to check the correct minimum wage band and for pension assessment." });
       if (emp.leaveDate && emp.leaveDate < ctx.periodStart) issues.push({ code: "LEAVER_PAID", severity: "warning", clearableBy: "client", employeeRef: ref, rowNumbers: rows, title: `${ref} (${name}) left on ${emp.leaveDate}`, detail: "This employee has a leaving date before this pay period but has pay in this file." });
@@ -181,9 +183,10 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
   }
   const paidRefs = new Set(byEmp.keys());
   const missing = ctx.employees.filter((e) => !paidRefs.has(e.employeeRef) && (!e.leaveDate || e.leaveDate >= ctx.periodStart) && (!e.startDate || e.startDate <= ctx.periodEnd));
-  if (missing.length) issues.push({ code: "EMPLOYEES_NOT_IN_FILE", severity: "info", clearableBy: "client",
-    title: `${missing.length} current employee${missing.length > 1 ? "s are" : " is"} not in this payroll`,
-    detail: `${missing.slice(0, 15).map((e) => `${e.employeeRef} ${e.forename} ${e.surname}`).join(", ")}${missing.length > 15 ? "…" : ""}. Confirm they had no hours, or tell us if they have left.` });
+  // One item per person, so the client can answer for each ("has left", "no hours").
+  for (const e of missing) issues.push({ code: "EMPLOYEES_NOT_IN_FILE", severity: "warning", clearableBy: "client", employeeRef: e.employeeRef,
+    title: `${e.forename} ${e.surname} isn't in this payroll`,
+    detail: `${e.forename} ${e.surname} (${e.employeeRef}) is a current employee but has no pay in this file. Tell us why, so nobody is missed by mistake.` });
 
   return issues;
 }

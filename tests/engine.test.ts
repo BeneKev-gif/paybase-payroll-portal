@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyMapping, buildSageLines, runChecks, sageCsv, sageTotal, totals, parseBankFile, checkBankFile, parseNumber, BEAST_PRESET, applicableRate, evaluateChecklist } from "../src/engine";
+import { applyMapping, buildSageLines, runChecks, sageCsv, sageTotal, totals, parseBankFile, checkBankFile, parseNumber, BEAST_PRESET, applicableRate, evaluateChecklist, waitingOnClient } from "../src/engine";
 import type { Employee } from "../src/engine";
 
 // Synthetic data only. Real client files never go in the repository.
@@ -118,4 +118,24 @@ describe("holiday accrual (12.07%)", () => {
     expect(iss.some((i) => i.code === "HOLIDAY_OVER_ENTITLEMENT" && i.employeeRef === "101")).toBe(true);
     expect(iss.some((i) => i.code === "HOLIDAY_BALANCE_UNKNOWN" && i.employeeRef === "103")).toBe(true);
   });
+});
+
+describe("waitingOnClient", () => {
+  const base = { status: "open", severity: "warning", clearableBy: "client" as const, code: "HIGH_HOURS", clientAnswer: null };
+  it("open client warnings wait on the client", () => expect(waitingOnClient(base)).toBe(true));
+  it("closed or info items do not", () => {
+    expect(waitingOnClient({ ...base, status: "accepted" })).toBe(false);
+    expect(waitingOnClient({ ...base, severity: "info" })).toBe(false);
+  });
+  it("a new starter waits until details are supplied, then goes to the bureau", () => {
+    const s = { ...base, severity: "blocker", clearableBy: "bureau" as const, code: "NOT_IN_MASTER" };
+    expect(waitingOnClient(s)).toBe(true);
+    expect(waitingOnClient({ ...s, clientAnswer: "New starter: details supplied" })).toBe(false);
+  });
+  it("minimum wage breaches stay with the client until fixed or signed off", () => {
+    const n = { ...base, severity: "blocker", clearableBy: "bureau" as const, code: "NMW_BREACH" };
+    expect(waitingOnClient(n)).toBe(true);
+    expect(waitingOnClient({ ...n, status: "signed_off" })).toBe(false);
+  });
+  it("bank detail problems never wait on the client", () => expect(waitingOnClient({ ...base, severity: "blocker", clearableBy: "bureau", code: "MISSING_BANK" })).toBe(false));
 });
