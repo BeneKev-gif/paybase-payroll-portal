@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { api, date, gbp } from "../api";
 import { useSession } from "../session";
 import { waitingOnClient } from "../../engine/answers";
-import { missingEmployeeInfo } from "../../engine/employeeInfo";
+import { cutoffAt, missingEmployeeInfo } from "../../engine/employeeInfo";
 import { Deadline, Tracker, clientStep, dayLong, dayShort, dm, dueShort, periodName, periodWord, timeLeft } from "../components/journey";
 
 /** Client home: one next step, said plainly, with the deadline. Everything else is secondary. */
@@ -65,6 +65,7 @@ export function ClientHome() {
                 <div className="eyebrow">{periodWord(freq)} {dm(current.periodStart)} to {dm(current.periodEnd)}</div>
                 <div className="flex flex-wrap gap-2">
                   <Deadline tone="slate">Staff paid {dayLong(current.payDate)}</Deadline>
+                  <Deadline tone={cutoffAt(current.payDate) < new Date() ? "rose" : "slate"}>Changes cut-off {dueShort(cutoffAt(current.payDate).toISOString())}</Deadline>
                   {due && <Deadline tone={new Date(due) < new Date() ? "rose" : "amber"}>{current.status === "awaiting_client_approval" ? "Approve by" : "Hours due"} {dueShort(due)}</Deadline>}
                 </div>
               </div>

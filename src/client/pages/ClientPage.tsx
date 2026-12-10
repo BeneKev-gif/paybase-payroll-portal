@@ -7,7 +7,8 @@ import { Messages } from "../components/Messages";
 import { MappingEditor } from "../components/MappingEditor";
 import { AddStarter } from "../components/AddStarter";
 import { EditEmployee } from "../components/EditEmployee";
-import { missingEmployeeInfo } from "../../engine/employeeInfo";
+import { cutoffAt, missedRun, missingEmployeeInfo } from "../../engine/employeeInfo";
+import { dayLong, dueShort } from "../components/journey";
 import { EmployeeImport } from "../components/EmployeeImport";
 
 type T = "runs" | "employees" | "mapping" | "messages" | "invoices";
@@ -83,8 +84,12 @@ function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: s
   const [adding, setAdding] = useState(false);
   const [filling, setFilling] = useState<any>(null);
   const [onlyMissing, setOnlyMissing] = useState(false);
+  const [runs, setRuns] = useState<any[]>([]);
   const load = () => api(`/clients/${clientId}/employees`).then(setRows);
-  useEffect(() => { load(); }, [clientId]);
+  useEffect(() => { load(); api(`/clients/${clientId}/runs`).then(setRuns).catch(() => {}); }, [clientId]);
+  const missed = missedRun(runs);
+  const today = new Date().toISOString().slice(0, 10);
+  const nextPayroll = (r: any) => r.details?.afterCutoffOf && r.details.afterCutoffOf >= today;
   const needs = (r: any) => missingEmployeeInfo(r).filter((m) => !m.optional);
   const short: Record<string, string> = { dateOfBirth: "date of birth", gender: "gender", address: "address", startDate: "start date", starterStatement: "starter statement", bank: "bank", niNumber: "NI" };
   const incomplete = rows.filter((r) => needs(r).length);
@@ -92,6 +97,12 @@ function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: s
   const bankToConfirm = (r: any) => r.sortCode && !r.bankVerifiedBy && (String(r.details?.addedBy ?? "").includes("(client)") || r.details?.bankNeedsPhoneCheck);
   return (
     <div className="space-y-4">
+      {missed && (
+        <div className="card border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+          <b>The cut-off for the payroll paid {dayLong(missed.payDate)} was {dueShort(cutoffAt(missed.payDate).toISOString())}.</b>{" "}
+          {staff ? "Changes and new starters the client makes now are marked to go into the next payroll." : "New starters and changes you make now will go into your next payroll."}
+        </div>
+      )}
       {incomplete.length > 0 ? (
         <div className="card flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50 p-5">
           <div><h3 className="font-semibold text-amber-900">{incomplete.length} {incomplete.length === 1 ? "person needs" : "people need"} details before we can pay them properly</h3>
@@ -104,8 +115,8 @@ function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: s
         <div className="text-sm text-slate-500">{rows.length} employees</div>
         <div className="flex gap-2"><button className={staff ? "btn-ghost" : "btn-primary"} onClick={() => setAdding(true)}>Add new starter</button>{staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button>}</div>
       </div>
-      {adding && <AddStarter clientId={clientId} staff={staff} savedMap={savedMap} onClose={() => { setAdding(false); onConfigChanged(); }} onDone={load} />}
-      {filling && <EditEmployee clientId={clientId} emp={filling} staff={staff} onClose={() => setFilling(null)} onDone={load} />}
+      {adding && <AddStarter clientId={clientId} staff={staff} lateNote={!staff && missed ? `The cut-off for the ${dayLong(missed.payDate)} payroll has passed, so new starters you add now will be paid from your next payroll.` : undefined} savedMap={savedMap} onClose={() => { setAdding(false); onConfigChanged(); }} onDone={load} />}
+      {filling && <EditEmployee clientId={clientId} emp={filling} staff={staff} lateNote={!staff && missed ? `The cut-off for the ${dayLong(missed.payDate)} payroll has passed, so changes you make now go into your next payroll.` : undefined} onClose={() => setFilling(null)} onDone={load} />}
       {importing && <EmployeeImport clientId={clientId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       <div className="card overflow-x-auto">
         <table className="w-full whitespace-nowrap">
@@ -117,7 +128,7 @@ function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: s
                 <td className="td font-medium">{r.employeeRef}</td><td className="td">{r.forename} {r.surname}</td><td className="td">{date(r.dateOfBirth)}</td><td className="td font-mono text-xs">{r.niNumber ?? "–"}</td>
                 <td className="td font-mono text-xs">{r.sortCode ? `${r.sortCode} ${r.accountNumber}` : "–"}</td>
                 <td className="td tabular-nums">{r.holidayBalanceHours != null ? `${r.holidayBalanceHours} h` : "–"}</td>
-                <td className="td">{r.leaveDate ? <span className="pill bg-slate-100">Left {date(r.leaveDate)}</span> : m.length ? <span className="pill bg-amber-100 text-amber-800" title={m.map((x) => `${x.label}: ${x.why}`).join("\n")}>Needs {m.map((x) => short[x.field]).join(", ")}</span> : bankToConfirm(r) ? <span className="pill bg-sky-100 text-sky-800">{staff ? "Bank to confirm by phone" : "We're confirming bank details"}</span> : <span className="pill bg-emerald-100 text-emerald-800">Complete</span>}</td>
+                <td className="td">{nextPayroll(r) ? <span className="pill bg-sky-100 text-sky-800" title={`Changed after the cut-off for the ${r.details.afterCutoffOf} payroll`}>{staff ? "Late change: apply from next payroll" : "Goes in next payroll"}</span> : r.leaveDate ? <span className="pill bg-slate-100">Left {date(r.leaveDate)}</span> : m.length ? <span className="pill bg-amber-100 text-amber-800" title={m.map((x) => `${x.label}: ${x.why}`).join("\n")}>Needs {m.map((x) => short[x.field]).join(", ")}</span> : bankToConfirm(r) ? <span className="pill bg-sky-100 text-sky-800">{staff ? "Bank to confirm by phone" : "We're confirming bank details"}</span> : <span className="pill bg-emerald-100 text-emerald-800">Complete</span>}</td>
                 <td className="td text-right">{m.length > 0 && !r.leaveDate ? <span className="btn-primary !py-1 text-xs">Add missing details</span> : <span className="text-xs font-semibold text-slate-500">Edit</span>}</td>
               </tr>);
           })}</tbody>

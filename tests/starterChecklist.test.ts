@@ -140,3 +140,14 @@ describe("starters from a spreadsheet", async () => {
     expect(w).toMatch(/Date of birth/); expect(w).toMatch(/NI number/); expect(w).toMatch(/Gender/); expect(w).toMatch(/A, B or C/); expect(w).toMatch(/Student loan/);
   });
 });
+
+describe("48-hour cut-off", async () => {
+  const { cutoffAt, missedRun } = await import("../src/engine/employeeInfo");
+  it("is 48 hours before pay day", () => expect(cutoffAt("2026-12-18").toISOString()).toBe("2026-12-16T00:00:00.000Z"));
+  it("finds the payroll a change made now would miss", () => {
+    const runs = [{ payDate: "2026-12-18", status: "processing" }, { payDate: "2027-01-01", status: "awaiting_data" }];
+    expect(missedRun(runs, new Date("2026-12-15T23:00:00Z"))).toBeNull();
+    expect(missedRun(runs, new Date("2026-12-16T09:00:00Z"))?.payDate).toBe("2026-12-18");
+    expect(missedRun([{ payDate: "2026-12-18", status: "completed" }], new Date("2026-12-17T09:00:00Z"))).toBeNull();
+  });
+});

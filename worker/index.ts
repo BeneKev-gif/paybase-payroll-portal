@@ -12,6 +12,7 @@ import {
   applyMapping, runChecks, totals, buildSageLines, sageCsv, sageTotal, checkBankFile,
   evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, answersFor, waitingOnClient, lineGross, reconcile, type Employee, type ClientConfig, type Sheet, type PaymentSummaryRow,
 } from "../src/engine";
+import { missedRun } from "../src/engine/employeeInfo";
 
 const app = new Hono<AppEnv>();
 app.use("*", secureHeaders());
@@ -68,6 +69,12 @@ async function loadClient(c: any, clientId: string) {
   if (!canAccessClient(c.get("user"), clientId)) return null;
   const [cl] = await c.get("db").select().from(clients).where(eq(clients.id, clientId));
   return cl as typeof clients.$inferSelect | undefined;
+}
+/** If this payroll's 48-hour cut-off has passed, a change made now goes into the next payroll: mark it so staff know. */
+async function lateMark(c: any, clientId: string): Promise<{ details: Record<string, string>; late: { payDate: string } | null }> {
+  const runs = await c.get("db").select({ payDate: payRuns.payDate, status: payRuns.status }).from(payRuns).where(eq(payRuns.clientId, clientId));
+  const r = missedRun(runs as { payDate: string; status: string }[]);
+  return r ? { details: { afterCutoffOf: r.payDate }, late: { payDate: r.payDate } } : { details: {}, late: null };
 }
 const toEngineEmployee = (e: typeof employees.$inferSelect): Employee => ({
   employeeRef: e.employeeRef, forename: e.forename, surname: e.surname, dateOfBirth: e.dateOfBirth, niNumber: e.niNumber,
@@ -332,11 +339,12 @@ app.post("/api/clients/:id/employees/starter", async (c) => {
   let pdf: Record<string, string>;
   try { pdf = await storeChecklistPdf(c, clientId, null, body.employeeRef, req.file); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   const u = c.get("user");
+  const lm = await lateMark(c, clientId);
   await db.insert(employees).values({ clientId, employeeRef: body.employeeRef, forename: body.forename, surname: body.surname, dateOfBirth: body.dateOfBirth ?? null,
     niNumber: ni || null, sortCode: sc || null, accountNumber: acc || null, startDate: body.startDate ?? null, bankVerifiedBy: null,
-    details: { ...starterDetails(body.checklist), ...pdf, addedBy: `${u.name} (${u.role})`, ...(sc ? { bankNeedsPhoneCheck: "yes" } : {}) } });
-  await audit(c, `New starter added: ${body.employeeRef}`, { clientId }, { employeeRef: body.employeeRef, checklistPdf: !!req.file, statement: body.checklist?.statement ?? null, bank: sc ? "entered, not verified" : "none" });
-  return c.json({ ok: true });
+    details: { ...starterDetails(body.checklist), ...pdf, ...lm.details, addedBy: `${u.name} (${u.role})`, ...(sc ? { bankNeedsPhoneCheck: "yes" } : {}) } });
+  await audit(c, `New starter added: ${body.employeeRef}${lm.late ? " (after cut-off: next payroll)" : ""}`, { clientId }, { employeeRef: body.employeeRef, checklistPdf: !!req.file, statement: body.checklist?.statement ?? null, bank: sc ? "entered, not verified" : "none", afterCutoffOf: lm.late?.payDate });
+  return c.json({ ok: true, late: lm.late });
 });
 
 /** Staff: everything needed to check a new starter before signing off, including full bank details and their checklist PDF. */
@@ -350,47 +358,6 @@ app.get("/api/issues/:id/starter-review", requireStaff, async (c) => {
   if (!emp) return c.json({ employee: null });
   await audit(c, `Starter details opened for checking: ${iss.employeeRef}`, { clientId: run.clientId, payRunId: run.id });
   return c.json({ employee: maskEmployee(emp, true), documentId: (emp.details as Record<string, string> | null)?.starterChecklistDoc ?? null });
-});
-
-/**
- * Fill gaps in an employee's record from the People page (client or staff). Only blanks can be filled: changing
- * something already held goes through the bureau. Bank details filled here are held back until phone-confirmed.
- */
-app.post("/api/clients/:cid/employees/:eid/fill", async (c) => {
-  const body = z.object({
-    dateOfBirth: isoDate.optional(), niNumber: z.string().max(13).optional(), startDate: isoDate.optional(),
-    gender: z.enum(["Male", "Female"]).optional(), address: z.string().max(200).optional(), postcode: z.string().max(10).optional(),
-    starterStatement: z.enum(["A", "B", "C"]).optional(), sortCode: z.string().max(10).optional(), accountNumber: z.string().max(12).optional(),
-  }).parse(await c.req.json());
-  const clientId = c.req.param("cid")!;
-  if (!canAccessClient(c.get("user"), clientId)) return c.json({ error: "Not found" }, 404);
-  const db = c.get("db");
-  const [emp] = await db.select().from(employees).where(and(eq(employees.id, c.req.param("eid")!), eq(employees.clientId, clientId)));
-  if (!emp) return c.json({ error: "Not found" }, 404);
-  const set: Record<string, unknown> = {};
-  const details: Record<string, string> = { ...((emp.details as Record<string, string> | null) ?? {}) };
-  const filled: string[] = [];
-  if (body.dateOfBirth && !emp.dateOfBirth) { set.dateOfBirth = body.dateOfBirth; filled.push("date of birth"); }
-  if (body.startDate && !emp.startDate) { set.startDate = body.startDate; filled.push("start date"); }
-  if (body.niNumber?.trim() && !emp.niNumber) {
-    const ni = body.niNumber.replace(/\s/g, "").toUpperCase();
-    if (!/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. AB123456C)" }, 400);
-    set.niNumber = ni; filled.push("NI number");
-  }
-  if (body.gender && !details.gender) { details.gender = body.gender; filled.push("gender"); }
-  if (body.address?.trim() && !details.address) { details.address = body.address.trim(); filled.push("address"); }
-  if (body.postcode?.trim() && !details.postcode) { details.postcode = body.postcode.trim().toUpperCase(); filled.push("postcode"); }
-  if (body.starterStatement && !details.starterStatement) { details.starterStatement = body.starterStatement; filled.push("starter statement"); }
-  if (body.sortCode || body.accountNumber) {
-    if (emp.sortCode || emp.accountNumber) return c.json({ error: "Bank details are already on record. Message us to change them." }, 409);
-    const sc = (body.sortCode ?? "").replace(/\D/g, ""), acc = (body.accountNumber ?? "").replace(/\D/g, "");
-    if (sc.length !== 6 || acc.length !== 8) return c.json({ error: "Sort code needs 6 digits and account number 8 digits" }, 400);
-    set.sortCode = sc; set.accountNumber = acc; set.bankVerifiedBy = null; details.bankNeedsPhoneCheck = "yes"; filled.push("bank details");
-  }
-  if (!filled.length) return c.json({ error: "Nothing new to save. Details already on record can only be changed by us: send a message." }, 409);
-  await db.update(employees).set({ ...set, details, updatedAt: new Date() }).where(eq(employees.id, emp.id));
-  await audit(c, `Details added for ${emp.employeeRef}: ${filled.join(", ")}`, { clientId }, { employeeRef: emp.employeeRef, filled, bank: set.sortCode ? "supplied, not verified" : undefined });
-  return c.json({ ok: true, filled });
 });
 
 /**
@@ -451,9 +418,11 @@ app.patch("/api/clients/:cid/employees/:eid", async (c) => {
     changed.bankConfirmed = { from: null, to: body.bankConfirmedByPhone };
   }
   if (!Object.keys(changed).length) return c.json({ ok: true, changed: [] });
+  const lm = u.role === "client" ? await lateMark(c, clientId) : { details: {}, late: null };
+  Object.assign(details, lm.details);
   await db.update(employees).set({ ...set, details, updatedAt: new Date() }).where(eq(employees.id, emp.id));
-  await audit(c, `Employee ${emp.employeeRef} changed by ${u.role}: ${Object.keys(changed).join(", ")}`, { clientId }, { employeeRef: emp.employeeRef, changed });
-  return c.json({ ok: true, changed: Object.keys(changed) });
+  await audit(c, `Employee ${emp.employeeRef} changed by ${u.role}: ${Object.keys(changed).join(", ")}${lm.late ? " (after cut-off: next payroll)" : ""}`, { clientId }, { employeeRef: emp.employeeRef, changed, afterCutoffOf: lm.late?.payDate });
+  return c.json({ ok: true, changed: Object.keys(changed), late: lm.late });
 });
 
 /** Remember which columns a client's new-starter spreadsheet uses. Clients may change only this part of their settings. */

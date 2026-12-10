@@ -21,7 +21,7 @@ const isPdf = (f: File) => /\.pdf$/i.test(f.name) || f.type === "application/pdf
 const headingsOf = (d: Cell[][], hr: number) => (d[hr] ?? []).map((c, i) => [d[hr - 1]?.[i], c].filter((x) => x !== null && x !== undefined && String(x).trim()).join(" ").trim());
 
 /** Add new starters from checklist PDFs or a spreadsheet, checking and confirming each person in turn. */
-export function AddStarter({ clientId, staff, savedMap, onClose, onDone }: { clientId: string; staff: boolean; savedMap?: Partial<Record<StarterColumn, string>>; onClose: () => void; onDone: () => void }) {
+export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDone }: { clientId: string; staff: boolean; lateNote?: string; savedMap?: Partial<Record<StarterColumn, string>>; onClose: () => void; onDone: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [at, setAt] = useState(-1);
   const [reading, setReading] = useState(0);
@@ -137,6 +137,7 @@ export function AddStarter({ clientId, staff, savedMap, onClose, onDone }: { cli
 
   return (
     <Modal wide={!!cur || !!sheet} title={items.length > 1 ? `Add new starters (${items.filter((x) => x.state === "added").length} of ${readable.length} added)` : "Add a new starter"} onClose={onClose}>
+      {lateNote && <p className="mb-4 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">{lateNote}</p>}
       {progress}
       {cur ? (
         <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr]">

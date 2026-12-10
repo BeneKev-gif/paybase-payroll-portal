@@ -5,7 +5,7 @@ import { missingEmployeeInfo, type InfoField } from "../../engine/employeeInfo";
 import { Modal } from "./ui";
 
 /** Click a person on People: change anything, with what's missing highlighted. */
-export function EditEmployee({ clientId, emp, staff, onClose, onDone }: { clientId: string; emp: any; staff: boolean; onClose: () => void; onDone: () => void }) {
+export function EditEmployee({ clientId, emp, staff, lateNote, onClose, onDone }: { clientId: string; emp: any; staff: boolean; lateNote?: string; onClose: () => void; onDone: () => void }) {
   const d: Record<string, string> = emp.details ?? {};
   const missing = new Set<InfoField>(missingEmployeeInfo(emp).map((m) => m.field));
   const start = {
@@ -38,6 +38,7 @@ export function EditEmployee({ clientId, emp, staff, onClose, onDone }: { client
   return (
     <Modal title={`${emp.forename} ${emp.surname} (${emp.employeeRef})`} onClose={onClose}>
       <form className="max-h-[70vh] space-y-4 overflow-y-auto pr-1" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        {lateNote && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">{lateNote}</p>}
         {missing.size > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Missing details are highlighted. Fill in what you have.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <div><label className="label">First names</label><input className="input" required {...f("forename")} /></div>

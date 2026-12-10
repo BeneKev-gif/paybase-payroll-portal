@@ -31,3 +31,15 @@ export function missingEmployeeInfo(e: EmployeeLike, today = new Date().toISOStr
   if (!e.niNumber) out.push({ field: "niNumber", label: "NI number", why: "Add it if they have one. They can still be paid without it.", optional: true });
   return out;
 }
+
+/** Kevin's rule: the final cut-off for changes and new starters is 48 hours before pay day. Later ones go in the next payroll. */
+export const CUTOFF_HOURS = 48;
+export function cutoffAt(payDate: string): Date {
+  return new Date(Date.parse(`${payDate}T00:00:00Z`) - CUTOFF_HOURS * 3600e3);
+}
+
+/** The payroll a change made now would miss: the earliest unfinished run whose cut-off has passed. */
+export function missedRun<T extends { payDate: string; status: string }>(runs: T[], now = new Date()): T | null {
+  const open = runs.filter((r) => r.status !== "completed").sort((a, b) => a.payDate.localeCompare(b.payDate));
+  return open.find((r) => cutoffAt(r.payDate) <= now && Date.parse(`${r.payDate}T23:59:59Z`) >= now.getTime()) ?? null;
+}
