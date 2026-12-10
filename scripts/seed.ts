@@ -26,11 +26,12 @@ const [existing] = await db.select().from(clients).where(eq(clients.name, "Demo 
 const client = existing ?? (await db.insert(clients).values({ name: "Demo Bistro", config: { ...BEAST_PRESET, clientName: "Demo Bistro" } }).returning())[0];
 
 for (const u of [
-  { email: "staff@example.com", name: "Bureau Staff", role: "staff" as const, clientId: null, pw: staffPw },
-  { email: "client@example.com", name: "Client Manager", role: "client" as const, clientId: client.id, pw: clientPw },
+  { email: "staff@example.com", name: "Jordan (Ark Benefits demo)", role: "staff" as const, clientId: null, pw: staffPw },
+  { email: "client@example.com", name: "Sam (Demo Bistro)", role: "client" as const, clientId: client.id, pw: clientPw },
 ]) {
   const [found] = await db.select().from(users).where(eq(users.email, u.email));
-  if (!found) await db.insert(users).values({ email: u.email, name: u.name, role: u.role, clientId: u.clientId, passwordHash: await hashPassword(u.pw) });
+  if (found) await db.update(users).set({ name: u.name }).where(eq(users.id, found.id));
+  else await db.insert(users).values({ email: u.email, name: u.name, role: u.role, clientId: u.clientId, passwordHash: await hashPassword(u.pw) });
 }
 
 const names = [["Alex", "Morgan"], ["Sam", "Taylor"], ["Jo", "Patel"], ["Chris", "Evans"], ["Priya", "Shah"], ["Tom", "Hughes"]];

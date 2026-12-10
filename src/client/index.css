@@ -12,6 +12,18 @@
   --color-canvas: #f5f6f8;
 }
 
+/* Bureau staff get their own colour so nobody mistakes which side of the portal they are on. */
+.theme-staff {
+  --color-brand-50: #e7f5f3;
+  --color-brand-100: #cdebe7;
+  --color-brand-200: #9dd6cf;
+  --color-brand-500: #14958c;
+  --color-brand-600: #0f766e;
+  --color-brand-700: #0b5c56;
+  --color-canvas: #f3f6f6;
+  background: var(--color-canvas);
+}
+
 @utility card { @apply rounded-2xl border border-slate-200 bg-white; }
 @utility btn { @apply inline-flex items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50; }
 @utility btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; }

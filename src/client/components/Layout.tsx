@@ -28,16 +28,16 @@ export function Layout() {
   const signOut = async () => { await api("/logout", { json: {} }); setUser(null); nav("/login"); };
   const link = ({ isActive }: { isActive: boolean }) =>
     staff
-      ? `rounded-lg px-3 py-2.5 text-sm ${isActive ? "bg-slate-700 font-semibold text-white" : "text-slate-300 hover:text-white"}`
+      ? `rounded-lg px-3 py-2.5 text-sm ${isActive ? "bg-white/15 font-semibold text-white" : "text-teal-100/80 hover:text-white"}`
       : `rounded-lg px-3 py-2.5 text-sm ${isActive ? "bg-brand-50 font-semibold text-brand-600" : "text-slate-700 hover:bg-slate-100"}`;
   const cid = user?.clientId;
   return (
-    <div className="min-h-screen">
-      <header className={staff ? "bg-[#101828]" : "border-b border-slate-200 bg-white"}>
+    <div className={staff ? "theme-staff min-h-screen" : "min-h-screen"}>
+      <header className={staff ? "bg-[#0b2a28]" : "border-b border-slate-200 bg-white"}>
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-6 px-6 py-3.5">
           <div className="flex items-center gap-3">
             <Logo dark={staff} />
-            <span className={`border-l pl-3 text-sm ${staff ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-600"}`}>{staff ? "Ark Benefits bureau" : clientName}</span>
+            <span className={`border-l pl-3 text-sm ${staff ? "border-white/20 text-teal-100/80" : "border-slate-200 text-slate-600"}`}>{staff ? "Ark Benefits bureau" : clientName}</span>
           </div>
           <nav className="flex flex-grow flex-wrap gap-1">
             <NavLink to="/" end className={link}>{staff ? "Today" : "Home"}</NavLink>
@@ -52,8 +52,8 @@ export function Layout() {
             )}
           </nav>
           <div className="flex items-center gap-3">
-            <span className={`text-sm ${staff ? "text-slate-300" : "text-slate-700"}`}>{user?.name}</span>
-            <button className={staff ? "rounded-lg px-3 py-2 text-sm text-slate-300 hover:text-white" : "btn-ghost"} onClick={signOut}>Sign out</button>
+            <span className={`text-sm ${staff ? "text-teal-50" : "text-slate-700"}`}>{user?.name}</span>
+            <button className={staff ? "rounded-lg px-3 py-2 text-sm text-teal-100/80 hover:text-white" : "btn-ghost"} onClick={signOut}>Sign out</button>
           </div>
         </div>
       </header>
