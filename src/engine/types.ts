@@ -64,6 +64,8 @@ export type HolidayRule =
   | { type: "accrual"; percent: number; rate: "atLeastBasicRate" | "averageIncludingRegularPay"; includeTronc?: boolean };
 
 export interface ClientConfig {
+  /** Column headings the client confirmed for new-starter spreadsheets (see engine/starterSheet). */
+  starterColumns?: Record<string, string>;
   clientName: string;
   payFrequency: "weekly" | "fortnightly" | "four-weekly" | "monthly";
   mapping: ColumnMapping;

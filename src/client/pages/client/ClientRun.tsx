@@ -287,10 +287,9 @@ function StarterForm({ issue, busy, onSave, onCancel }: { issue: any; busy: bool
   const guess = /\(([^)]+)\)/.exec(issue.title)?.[1]?.split(" ") ?? [];
   const [v, setV] = useState({ forename: guess[0] ?? "", surname: guess.slice(1).join(" "), dateOfBirth: "", niNumber: "", startDate: "", sortCode: "", accountNumber: "" });
   const [pdf, setPdf] = useState<{ file: File; c: StarterChecklist } | null>(null);
-  const [checked, setChecked] = useState(false);
   const f = (k: keyof typeof v) => ({ value: v[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setV({ ...v, [k]: e.target.value }) });
   const read = (file: File, c: StarterChecklist) => {
-    setPdf({ file, c }); setChecked(false);
+    setPdf({ file, c });
     setV({ ...v, forename: c.forenames || v.forename, surname: c.surname || v.surname, dateOfBirth: c.dateOfBirth ?? v.dateOfBirth, niNumber: c.niNumber || v.niNumber, startDate: c.startDate ?? v.startDate });
   };
   const submit = () => {
@@ -320,8 +319,7 @@ function StarterForm({ issue, busy, onSave, onCancel }: { issue: any; busy: bool
         <div><label className="label">Sort code</label><input className="input" inputMode="numeric" placeholder="00-00-00" required {...f("sortCode")} /></div>
         <div><label className="label">Account number</label><input className="input" inputMode="numeric" placeholder="8 digits" required {...f("accountNumber")} /></div>
       </div>
-      {pdf && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={checked} onChange={(e) => setChecked(e.target.checked)} /><span>I've checked these details match their starter checklist. The checklist is sent to your payroll team with them.</span></label>}
-      <div className="flex gap-2"><button className="btn-primary" disabled={busy || (!!pdf && !checked)}>Save details</button><button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button></div>
+      <div className="flex gap-2"><button className="btn-primary" disabled={busy}>{pdf ? "Confirm and save" : "Save details"}</button><button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button></div>
     </form>
   );
 }

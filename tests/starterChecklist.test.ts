@@ -116,3 +116,27 @@ describe("missing employee info", async () => {
     expect(missingEmployeeInfo({ leaveDate: "2026-01-01" }, "2026-12-10")).toEqual([]);
   });
 });
+
+describe("starters from a spreadsheet", async () => {
+  const { matchStarterColumns, rowToStarter, savedColumns } = await import("../src/engine/starterSheet");
+  const headers = ["Emp No", "First Name", "Surname", "DOB", "NI Number", "Start Date", "Gender", "Address", "Town", "Postcode", "Starter Statement", "Student Loan", "Sort Code", "Account Number"];
+  it("matches columns by heading and reads a row", () => {
+    const m = matchStarterColumns(headers);
+    const r = rowToStarter(["301", "Jamie", "Example", "14/03/1998", "ab 12 34 56 c", 46392, "F", "12 Sample Road", "Testford", "zz9 9zz", "B", "Plan 2", "200000", "1234567"], m);
+    expect(r.values).toEqual({ employeeRef: "301", forename: "Jamie", surname: "Example", dateOfBirth: "1998-03-14", niNumber: "AB123456C", startDate: "2027-01-05", sortCode: "200000", accountNumber: "01234567" });
+    expect(r.checklist).toMatchObject({ gender: "Female", address: ["12 Sample Road", "Testford"], postcode: "ZZ9 9ZZ", statement: "B", studentLoanExempt: false, loanPlans: ["Plan 2"] });
+    expect(r.checklist.warnings).toEqual([]);
+  });
+  it("uses saved headings first, and handles the Beast-style 'Employee Name' + 'Surname' layout", () => {
+    const hs = ["Employee No:", "Employee Name:", "Surname:", "Birthday"];
+    const m = matchStarterColumns(hs, { dateOfBirth: "Birthday" });
+    const r = rowToStarter(["7", "Alex", "Morgan", "01/02/1990"], m);
+    expect(r.values).toMatchObject({ employeeRef: "7", forename: "Alex", surname: "Morgan", dateOfBirth: "1990-02-01" });
+    expect(savedColumns(hs, m)).toMatchObject({ dateOfBirth: "Birthday" });
+  });
+  it("flags doubtful values", () => {
+    const m = matchStarterColumns(headers);
+    const w = rowToStarter(["302", "Robin", "Sample", "31/02/1990", "XX", "", "other", "", "", "", "D", "maybe", "", ""], m).checklist.warnings.join(" | ");
+    expect(w).toMatch(/Date of birth/); expect(w).toMatch(/NI number/); expect(w).toMatch(/Gender/); expect(w).toMatch(/A, B or C/); expect(w).toMatch(/Student loan/);
+  });
+});

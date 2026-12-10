@@ -5,8 +5,9 @@ import { readStarterPdf } from "./starterPdf";
 
 const dmy = (iso: string | null | undefined) => (iso ? iso.split("-").reverse().join("/") : "–");
 
-export function loanText(c: Pick<StarterChecklist, "studentLoanExempt" | "loanPlans">) {
-  if (c.studentLoanExempt === true) return "No deductions (they ticked Yes on question 9)";
+export function loanText(c: Pick<StarterChecklist, "studentLoanExempt" | "loanPlans">, fromSheet = false) {
+  if (c.studentLoanExempt === true) return fromSheet ? "No deductions" : "No deductions (they ticked Yes on question 9)";
+  if (c.studentLoanExempt === null && fromSheet) return "Not in the sheet";
   if (c.studentLoanExempt === false) return c.loanPlans.length ? `Deduct: ${c.loanPlans.join(" and ")}` : "Has a loan, but no plan ticked";
   return "Not answered";
 }
@@ -37,13 +38,13 @@ export function ChecklistDrop({ onRead, compact }: { onRead: (file: File, c: Sta
 }
 
 /** The answers that aren't plain form fields: shown for a person to check against the PDF. */
-export function ChecklistAnswers({ c }: { c: StarterChecklist }) {
+export function ChecklistAnswers({ c, fromSheet }: { c: StarterChecklist; fromSheet?: boolean }) {
   const rows: [string, string][] = [
-    ["Statement", c.statement ? `${c.statement}. ${STATEMENT_TAX[c.statement]}` : "None ticked"],
-    ["Student loan", loanText(c)],
-    ["Gender", c.gender ?? "Not ticked"],
+    ["Statement", c.statement ? `${c.statement}. ${STATEMENT_TAX[c.statement]}` : fromSheet ? "Not in the sheet" : "None ticked"],
+    ["Student loan", loanText(c, fromSheet)],
+    ["Gender", c.gender ?? (fromSheet ? "Not in the sheet" : "Not ticked")],
     ["Address", [...c.address, c.postcode, c.country].filter(Boolean).join(", ") || "–"],
-    ["Declaration", c.declarationTicked ? `Ticked${c.declarationName ? `, signed ${c.declarationName}` : ""}${c.declarationDate ? ` on ${dmy(c.declarationDate)}` : ""}` : "Not ticked"],
+    ...(fromSheet ? [] : [["Declaration", c.declarationTicked ? `Ticked${c.declarationName ? `, signed ${c.declarationName}` : ""}${c.declarationDate ? ` on ${dmy(c.declarationDate)}` : ""}` : "Not ticked"] as [string, string]]),
   ];
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-sm">

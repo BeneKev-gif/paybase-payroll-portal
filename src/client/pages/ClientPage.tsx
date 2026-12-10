@@ -36,7 +36,7 @@ export function ClientPage() {
       </div>
       <Tabs value={t} onChange={(k) => nav(`/clients/${id}/${k}`)} tabs={tabs} />
       {t === "runs" && <Runs clientId={client.id} staff={!!staff} />}
-      {t === "employees" && <Employees clientId={client.id} staff={!!staff} />}
+      {t === "employees" && <Employees clientId={client.id} staff={!!staff} savedMap={client.config?.starterColumns} onConfigChanged={load} />}
       {t === "mapping" && staff && <MappingEditor client={client} onSaved={load} />}
       {t === "messages" && <Messages clientId={client.id} />}
       {t === "invoices" && <Invoices clientId={client.id} staff={!!staff} />}
@@ -76,7 +76,7 @@ function Runs({ clientId, staff }: { clientId: string; staff: boolean }) {
   );
 }
 
-function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
+function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: string; staff: boolean; savedMap?: Record<string, string>; onConfigChanged: () => void }) {
   const [rows, setRows] = useState<any[]>([]);
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState(false);
@@ -104,7 +104,7 @@ function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
         <div className="text-sm text-slate-500">{rows.length} employees</div>
         <div className="flex gap-2"><button className={staff ? "btn-ghost" : "btn-primary"} onClick={() => setAdding(true)}>Add new starter</button>{staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button>}</div>
       </div>
-      {adding && <AddStarter clientId={clientId} staff={staff} onClose={() => setAdding(false)} onDone={load} />}
+      {adding && <AddStarter clientId={clientId} staff={staff} savedMap={savedMap} onClose={() => { setAdding(false); onConfigChanged(); }} onDone={load} />}
       {filling && <FillDetails clientId={clientId} emp={filling} missing={missingEmployeeInfo(filling)} onClose={() => setFilling(null)} onDone={load} />}
       {importing && <EmployeeImport clientId={clientId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       <div className="card overflow-x-auto">

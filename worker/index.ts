@@ -317,7 +317,7 @@ app.post("/api/clients/:id/employees/starter", async (c) => {
   if (!cl) return c.json({ error: "Not found" }, 404);
   const req = await readStarterRequest(c);
   const body = z.object({
-    employeeRef: z.string().trim().min(1).max(20), forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate,
+    employeeRef: z.string().trim().min(1).max(20), forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate.nullable().optional(),
     niNumber: z.string().max(13).optional().default(""), startDate: isoDate.nullable().optional(),
     sortCode: z.string().max(10).optional().default(""), accountNumber: z.string().max(12).optional().default(""),
     checklist: starterChecklistInput,
@@ -332,7 +332,7 @@ app.post("/api/clients/:id/employees/starter", async (c) => {
   let pdf: Record<string, string>;
   try { pdf = await storeChecklistPdf(c, clientId, null, body.employeeRef, req.file); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   const u = c.get("user");
-  await db.insert(employees).values({ clientId, employeeRef: body.employeeRef, forename: body.forename, surname: body.surname, dateOfBirth: body.dateOfBirth,
+  await db.insert(employees).values({ clientId, employeeRef: body.employeeRef, forename: body.forename, surname: body.surname, dateOfBirth: body.dateOfBirth ?? null,
     niNumber: ni || null, sortCode: sc || null, accountNumber: acc || null, startDate: body.startDate ?? null, bankVerifiedBy: null,
     details: { ...starterDetails(body.checklist), ...pdf, addedBy: `${u.name} (${u.role})`, ...(sc ? { bankNeedsPhoneCheck: "yes" } : {}) } });
   await audit(c, `New starter added: ${body.employeeRef}`, { clientId }, { employeeRef: body.employeeRef, checklistPdf: !!req.file, statement: body.checklist?.statement ?? null, bank: sc ? "entered, not verified" : "none" });
@@ -391,6 +391,15 @@ app.post("/api/clients/:cid/employees/:eid/fill", async (c) => {
   await db.update(employees).set({ ...set, details, updatedAt: new Date() }).where(eq(employees.id, emp.id));
   await audit(c, `Details added for ${emp.employeeRef}: ${filled.join(", ")}`, { clientId }, { employeeRef: emp.employeeRef, filled, bank: set.sortCode ? "supplied, not verified" : undefined });
   return c.json({ ok: true, filled });
+});
+
+/** Remember which columns a client's new-starter spreadsheet uses. Clients may change only this part of their settings. */
+app.post("/api/clients/:id/starter-columns", async (c) => {
+  const cl = await loadClient(c, c.req.param("id")!);
+  if (!cl) return c.json({ error: "Not found" }, 404);
+  const { columns } = z.object({ columns: z.record(z.string().max(40), z.string().max(120)) }).parse(await c.req.json());
+  await c.get("db").update(clients).set({ config: { ...(cl.config as object), starterColumns: columns } as typeof cl.config }).where(eq(clients.id, cl.id));
+  return c.json({ ok: true });
 });
 
 /** Fill a missing date of birth or NI number. Only fills blanks; changing existing details goes through the bureau. */
