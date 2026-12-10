@@ -5,6 +5,7 @@ import { useSession } from "../session";
 import { Empty, Modal, StatusPill, Tabs } from "../components/ui";
 import { Messages } from "../components/Messages";
 import { MappingEditor } from "../components/MappingEditor";
+import { AddStarter } from "../components/AddStarter";
 import { EmployeeImport } from "../components/EmployeeImport";
 
 type T = "runs" | "employees" | "mapping" | "messages" | "invoices";
@@ -77,6 +78,7 @@ function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
   const [rows, setRows] = useState<any[]>([]);
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState(false);
+  const [adding, setAdding] = useState(false);
   const load = () => api(`/clients/${clientId}/employees`).then(setRows);
   useEffect(() => { load(); }, [clientId]);
   const list = rows.filter((r) => `${r.employeeRef} ${r.forename} ${r.surname}`.toLowerCase().includes(q.toLowerCase()));
@@ -86,8 +88,9 @@ function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
       <div className="flex items-center justify-between gap-3">
         <input className="input max-w-xs" placeholder="Search employees" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="text-sm text-slate-500">{rows.length} employees · {rows.filter((r) => missing(r).length).length} with missing details</div>
-        {staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button>}
+        {staff && <div className="flex gap-2"><button className="btn-ghost" onClick={() => setAdding(true)}>Add new starter</button><button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button></div>}
       </div>
+      {adding && <AddStarter clientId={clientId} onClose={() => setAdding(false)} onDone={load} />}
       {importing && <EmployeeImport clientId={clientId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       <div className="card overflow-x-auto">
         <table className="w-full whitespace-nowrap">

@@ -2,12 +2,15 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api, dateTime, gbp } from "../../api";
 import { ReasonModal, Tabs } from "../../components/ui";
+import { StarterSignOff } from "../../components/StarterSignOff";
 import { Checklist, Documents, IssuesList, LinesTable, ReconciliationTable } from "../../components/runParts";
 import { Messages } from "../../components/Messages";
 import { readWorkbook } from "../../components/sheet";
 import { Dropzone, Tick, dm, dueShort, payWhen, periodWord, timeLeft } from "../../components/journey";
 import { ReportFormatError, mergePaymentSummaryPart2, parsePaymentSummaryPart1 } from "../../../engine/sageReports";
 import { waitingOnClient } from "../../../engine/answers";
+
+const STARTER_CODES = ["NOT_IN_MASTER", "BANK_UNVERIFIED"];
 
 const STAGES = ["Client data checked", "Must-fixes signed off", "Process in Sage", "Client approves", "Pay and close"];
 const HEADINGS = ["With the client", "Sign off and approve", "Process in Sage", "Waiting for client approval", "Pay and close"];
@@ -123,7 +126,8 @@ export function StaffRun({ d, reload }: { d: any; reload: () => Promise<void> })
           )}
         </section>
       )}
-      {modal && <ReasonModal title={modal.action === "signoff" ? "Bureau sign-off" : "Confirm this is correct"} help={`"${modal.issue.title}". Record why it is safe to proceed. This is the bureau's compliance record.`} cta={modal.action === "signoff" ? "Sign off" : "Confirm"} onClose={() => setModal(null)} onSubmit={async (reason) => { await api(`/issues/${modal.issue.id}/resolve`, { json: { action: modal.action, reason } }); await reload(); }} />}
+      {modal && modal.action === "signoff" && STARTER_CODES.includes(modal.issue.code) && <StarterSignOff issue={modal.issue} onClose={() => setModal(null)} onDone={reload} />}
+      {modal && !(modal.action === "signoff" && STARTER_CODES.includes(modal.issue.code)) && <ReasonModal title={modal.action === "signoff" ? "Bureau sign-off" : "Confirm this is correct"} help={`"${modal.issue.title}". Record why it is safe to proceed. This is the bureau's compliance record.`} cta={modal.action === "signoff" ? "Sign off" : "Confirm"} onClose={() => setModal(null)} onSubmit={async (reason) => { await api(`/issues/${modal.issue.id}/resolve`, { json: { action: modal.action, reason } }); await reload(); }} />}
     </div>
   );
 }
@@ -173,7 +177,8 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
           <ul className="mt-2 space-y-1 text-slate-600">{answered.map((i: any) => <li key={i.id}><span className="text-ink">{i.title}:</span> {i.clientAnswer}, {i.clientAnswerBy}</li>)}</ul>
         </details>
       )}
-      {modal && <ReasonModal title="Bureau sign-off" help={["BANK_UNVERIFIED", "NOT_IN_MASTER"].includes(modal.code) ? `"${modal.title}". Call the employee on a number you already hold and confirm the sort code and account number. Signing off records you as the person who verified them.` : `"${modal.title}". Record why it is safe to proceed. This is the bureau's compliance record.`} cta="Sign off" onClose={() => setModal(null)} onSubmit={async (reason) => { await api(`/issues/${modal.id}/resolve`, { json: { action: "signoff", reason } }); await reload(); }} />}
+      {modal && STARTER_CODES.includes(modal.code) && <StarterSignOff issue={modal} onClose={() => setModal(null)} onDone={reload} />}
+      {modal && !STARTER_CODES.includes(modal.code) && <ReasonModal title="Bureau sign-off" help={["BANK_UNVERIFIED", "NOT_IN_MASTER"].includes(modal.code) ? `"${modal.title}". Call the employee on a number you already hold and confirm the sort code and account number. Signing off records you as the person who verified them.` : `"${modal.title}". Record why it is safe to proceed. This is the bureau's compliance record.`} cta="Sign off" onClose={() => setModal(null)} onSubmit={async (reason) => { await api(`/issues/${modal.id}/resolve`, { json: { action: "signoff", reason } }); await reload(); }} />}
     </>
   );
 }

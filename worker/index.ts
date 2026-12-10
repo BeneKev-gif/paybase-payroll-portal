@@ -73,7 +73,8 @@ const toEngineEmployee = (e: typeof employees.$inferSelect): Employee => ({
   employeeRef: e.employeeRef, forename: e.forename, surname: e.surname, dateOfBirth: e.dateOfBirth, niNumber: e.niNumber,
   sortCode: e.sortCode, accountNumber: e.accountNumber, isApprentice: e.isApprentice, apprenticeStartDate: e.apprenticeStartDate,
   startDate: e.startDate, leaveDate: e.leaveDate, holidayBalanceHours: e.holidayBalanceHours,
-  bankUnverified: !!e.sortCode && !e.bankVerifiedBy && String((e.details as Record<string, string> | null)?.addedBy ?? "").includes("(client)"),
+  // Bank details that came from a client (typed by them, or emailed in and typed by staff) are used only once the bureau has phoned to confirm.
+  bankUnverified: !!e.sortCode && !e.bankVerifiedBy && (String((e.details as Record<string, string> | null)?.addedBy ?? "").includes("(client)") || !!(e.details as Record<string, string> | null)?.bankNeedsPhoneCheck),
 });
 /** Bank details are masked for everyone except in the bureau's own verification screen. */
 const maskEmployee = (e: typeof employees.$inferSelect, full = false) => ({
@@ -223,15 +224,66 @@ app.post("/api/issues/:id/unanswer", async (c) => {
   return c.json({ ok: true });
 });
 
+/** Extra answers from an HMRC starter checklist (read from the PDF in the browser, then checked by a person). */
+const starterChecklistInput = z.object({
+  gender: z.enum(["Male", "Female"]).nullable().optional(),
+  address: z.array(z.string().max(120)).max(6).optional(),
+  postcode: z.string().max(10).optional(), country: z.string().max(60).optional(),
+  statement: z.enum(["A", "B", "C"]).nullable().optional(),
+  studentLoanExempt: z.boolean().nullable().optional(),
+  loanPlans: z.array(z.enum(["Plan 1", "Plan 2", "Plan 4", "Postgraduate"])).max(4).optional(),
+  declarationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  fromPdf: z.boolean().optional(),
+}).optional();
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** Kept in employees.details as plain text, the same as onboarding-template extras. */
+function starterDetails(sc: z.infer<typeof starterChecklistInput>): Record<string, string> {
+  if (!sc) return {};
+  const d: Record<string, string> = {};
+  if (sc.gender) d.gender = sc.gender;
+  if (sc.address?.length) d.address = sc.address.filter(Boolean).join(", ");
+  if (sc.postcode) d.postcode = sc.postcode.toUpperCase();
+  if (sc.country) d.country = sc.country;
+  if (sc.statement) d.starterStatement = sc.statement;
+  if (sc.studentLoanExempt === true) d.studentLoan = "None (question 9: Yes)";
+  else if (sc.studentLoanExempt === false) d.studentLoan = sc.loanPlans?.length ? sc.loanPlans.join(", ") : "Has a loan, plan not given";
+  if (sc.declarationDate) d.starterDeclarationDate = sc.declarationDate;
+  if (sc.fromPdf) d.starterSource = "Starter checklist PDF, checked on screen";
+  return d;
+}
+
+/** Accepts JSON, or a form with the JSON in "data" and the checklist PDF in "file". */
+async function readStarterRequest(c: any): Promise<{ json: unknown; file: File | null }> {
+  if (!(c.req.header("content-type") ?? "").includes("multipart/form-data")) return { json: await c.req.json(), file: null };
+  const form = await c.req.formData();
+  const f = form.get("file");
+  return { json: JSON.parse(String(form.get("data") ?? "{}")), file: f instanceof File && f.size ? f : null };
+}
+
+/** Keep the checklist itself: the employer has to hold it for the current and previous 3 tax years. */
+async function storeChecklistPdf(c: any, clientId: string, payRunId: string | null, employeeRef: string, file: File | null): Promise<Record<string, string>> {
+  if (!file) return {};
+  if (file.size > 15 * 1024 * 1024) throw new Error("PDF over 15 MB");
+  const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  if (String.fromCharCode(...head) !== "%PDF-") throw new Error("Not a PDF");
+  const key = `clients/${clientId}/starters/${crypto.randomUUID()}.pdf`;
+  await c.env.FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
+  const [doc] = await c.get("db").insert(documents).values({ clientId, payRunId, name: `Starter checklist ${employeeRef}.pdf`, kind: "starter_checklist", storageKey: key, visibleToClient: true, uploadedBy: c.get("user").name }).returning();
+  return { starterChecklistDoc: doc.id };
+}
+
 /**
  * New starter details from the client. Only creates an employee who does not exist yet: a client can never change an
  * existing employee's bank details here (mandate fraud). Bank details stay unverified until the bureau signs off.
  */
 app.post("/api/issues/:id/starter", async (c) => {
+  const req = await readStarterRequest(c);
   const body = z.object({
-    forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    niNumber: z.string().max(13).optional().default(""), sortCode: z.string().max(10), accountNumber: z.string().max(12), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  }).parse(await c.req.json());
+    forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate,
+    niNumber: z.string().max(13).optional().default(""), sortCode: z.string().max(10), accountNumber: z.string().max(12), startDate: isoDate.optional(),
+    checklist: starterChecklistInput,
+  }).parse(req.json);
   const db = c.get("db");
   const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
   if (!iss || iss.code !== "NOT_IN_MASTER" || !iss.employeeRef) return c.json({ error: "Not found" }, 404);
@@ -240,15 +292,60 @@ app.post("/api/issues/:id/starter", async (c) => {
   const sc = body.sortCode.replace(/\D/g, ""), acc = body.accountNumber.replace(/\D/g, "");
   if (sc.length !== 6 || acc.length !== 8) return c.json({ error: "Sort code needs 6 digits and account number 8 digits" }, 400);
   const ni = body.niNumber.replace(/\s/g, "").toUpperCase();
-  if (ni && !/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. QQ123456C)" }, 400);
+  if (ni && !/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. AB123456C)" }, 400);
   const [exists] = await db.select({ id: employees.id }).from(employees).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, iss.employeeRef)));
   if (exists) return c.json({ error: "This employee already exists. Message us to change their details." }, 409);
   const u = c.get("user");
+  let pdf: Record<string, string>;
+  try { pdf = await storeChecklistPdf(c, run.clientId, run.id, iss.employeeRef, req.file); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await db.insert(employees).values({ clientId: run.clientId, employeeRef: iss.employeeRef, forename: body.forename, surname: body.surname, dateOfBirth: body.dateOfBirth,
-    niNumber: ni || null, sortCode: sc, accountNumber: acc, startDate: body.startDate ?? run.periodStart, bankVerifiedBy: null, details: { addedBy: `${u.name} (${u.role})` } });
-  await db.update(issues).set({ clientAnswer: "New starter: details supplied", clientAnswerBy: u.name, clientAnswerAt: new Date() }).where(eq(issues.id, iss.id));
-  await audit(c, `New starter details supplied for ${iss.employeeRef}`, { clientId: run.clientId, payRunId: run.id }, { employeeRef: iss.employeeRef, bank: "supplied, not verified" });
+    niNumber: ni || null, sortCode: sc, accountNumber: acc, startDate: body.startDate ?? run.periodStart, bankVerifiedBy: null,
+    details: { ...starterDetails(body.checklist), ...pdf, addedBy: `${u.name} (${u.role})` } });
+  await db.update(issues).set({ clientAnswer: body.checklist?.fromPdf ? "New starter: details supplied from their starter checklist" : "New starter: details supplied", clientAnswerBy: u.name, clientAnswerAt: new Date() }).where(eq(issues.id, iss.id));
+  await audit(c, `New starter details supplied for ${iss.employeeRef}`, { clientId: run.clientId, payRunId: run.id }, { employeeRef: iss.employeeRef, bank: "supplied, not verified", checklistPdf: !!req.file, statement: body.checklist?.statement ?? null });
   return c.json({ ok: true });
+});
+
+/** Staff add a new starter, usually from a starter checklist the client emailed in. Bank details are optional here. */
+app.post("/api/clients/:id/employees/starter", requireStaff, async (c) => {
+  const clientId = c.req.param("id")!;
+  const cl = await loadClient(c, clientId);
+  if (!cl) return c.json({ error: "Not found" }, 404);
+  const req = await readStarterRequest(c);
+  const body = z.object({
+    employeeRef: z.string().trim().min(1).max(20), forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate,
+    niNumber: z.string().max(13).optional().default(""), startDate: isoDate.nullable().optional(),
+    sortCode: z.string().max(10).optional().default(""), accountNumber: z.string().max(12).optional().default(""),
+    checklist: starterChecklistInput,
+  }).parse(req.json);
+  const sc = body.sortCode.replace(/\D/g, ""), acc = body.accountNumber.replace(/\D/g, "");
+  if ((sc || acc) && (sc.length !== 6 || acc.length !== 8)) return c.json({ error: "Sort code needs 6 digits and account number 8 digits (or leave both empty)" }, 400);
+  const ni = body.niNumber.replace(/\s/g, "").toUpperCase();
+  if (ni && !/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. AB123456C)" }, 400);
+  const db = c.get("db");
+  const [exists] = await db.select({ id: employees.id }).from(employees).where(and(eq(employees.clientId, clientId), eq(employees.employeeRef, body.employeeRef)));
+  if (exists) return c.json({ error: `Employee ${body.employeeRef} already exists` }, 409);
+  let pdf: Record<string, string>;
+  try { pdf = await storeChecklistPdf(c, clientId, null, body.employeeRef, req.file); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  const u = c.get("user");
+  await db.insert(employees).values({ clientId, employeeRef: body.employeeRef, forename: body.forename, surname: body.surname, dateOfBirth: body.dateOfBirth,
+    niNumber: ni || null, sortCode: sc || null, accountNumber: acc || null, startDate: body.startDate ?? null, bankVerifiedBy: null,
+    details: { ...starterDetails(body.checklist), ...pdf, addedBy: `${u.name} (${u.role})`, ...(sc ? { bankNeedsPhoneCheck: "yes" } : {}) } });
+  await audit(c, `New starter added: ${body.employeeRef}`, { clientId }, { employeeRef: body.employeeRef, checklistPdf: !!req.file, statement: body.checklist?.statement ?? null, bank: sc ? "entered, not verified" : "none" });
+  return c.json({ ok: true });
+});
+
+/** Staff: everything needed to check a new starter before signing off, including full bank details and their checklist PDF. */
+app.get("/api/issues/:id/starter-review", requireStaff, async (c) => {
+  const db = c.get("db");
+  const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
+  if (!iss || !iss.employeeRef) return c.json({ error: "Not found" }, 404);
+  const run = await loadRun(c, iss.payRunId);
+  if (!run) return c.json({ error: "Not found" }, 404);
+  const [emp] = await db.select().from(employees).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, iss.employeeRef)));
+  if (!emp) return c.json({ employee: null });
+  await audit(c, `Starter details opened for checking: ${iss.employeeRef}`, { clientId: run.clientId, payRunId: run.id });
+  return c.json({ employee: maskEmployee(emp, true), documentId: (emp.details as Record<string, string> | null)?.starterChecklistDoc ?? null });
 });
 
 /** Fill a missing date of birth or NI number. Only fills blanks; changing existing details goes through the bureau. */
@@ -440,7 +537,7 @@ app.post("/api/runs/:id/upload", async (c) => {
 
 /** Accept a warning (client or staff, with reason) or sign off a blocker (staff only, with reason). */
 app.post("/api/issues/:id/resolve", async (c) => {
-  const body = z.object({ action: z.enum(["accept", "signoff", "reopen"]), reason: z.string().optional() }).parse(await c.req.json());
+  const body = z.object({ action: z.enum(["accept", "signoff", "reopen"]), reason: z.string().optional(), checked: z.array(z.string().max(60)).max(30).optional() }).parse(await c.req.json());
   const db = c.get("db");
   const [iss] = await db.select().from(issues).where(eq(issues.id, c.req.param("id")!));
   if (!iss) return c.json({ error: "Not found" }, 404);
@@ -455,7 +552,7 @@ app.post("/api/issues/:id/resolve", async (c) => {
   await db.update(issues).set({ status, resolution: body.reason ?? null, resolvedBy: body.action === "reopen" ? null : `${u.name} (${u.role})`, resolvedAt: body.action === "reopen" ? null : new Date() }).where(eq(issues.id, iss.id));
   if (status === "signed_off" && ["BANK_UNVERIFIED", "NOT_IN_MASTER"].includes(iss.code) && iss.employeeRef)
     await db.update(employees).set({ bankVerifiedBy: `${u.name}: ${body.reason}`, updatedAt: new Date() }).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, iss.employeeRef)));
-  await audit(c, `Issue ${status}: ${iss.title}`, { clientId: run.clientId, payRunId: run.id }, { reason: body.reason });
+  await audit(c, `Issue ${status}: ${iss.title}`, { clientId: run.clientId, payRunId: run.id }, { reason: body.reason, ...(body.checked ? { checked: body.checked } : {}) });
   return c.json({ ok: true });
 });
 
@@ -683,7 +780,7 @@ app.get("/api/documents/:id", async (c) => {
   const obj = await c.env.FILES.get(doc.storageKey);
   if (!obj) return c.json({ error: "File missing" }, 404);
   await audit(c, `Document downloaded: ${doc.name}`, { clientId: doc.clientId, payRunId: doc.payRunId });
-  return new Response(obj.body, { headers: { "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream", "Content-Disposition": `attachment; filename="${doc.name.replace(/"/g, "")}"` } });
+  return new Response(obj.body, { headers: { "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream", "Content-Disposition": `${c.req.query("inline") ? "inline" : "attachment"}; filename="${doc.name.replace(/"/g, "")}"` } });
 });
 
 // ---------- Messages and requests ----------

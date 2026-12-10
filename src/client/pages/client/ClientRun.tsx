@@ -3,6 +3,8 @@ import { Link } from "react-router";
 import { api, date, dateTime, gbp } from "../../api";
 import { useSession } from "../../session";
 import { readWorkbook, type ParsedWorkbook } from "../../components/sheet";
+import { ChecklistAnswers, ChecklistDrop } from "../../components/StarterChecklist";
+import type { StarterChecklist } from "../../../engine/starterChecklist";
 import { Documents } from "../../components/runParts";
 import { Messages } from "../../components/Messages";
 import { Deadline, Dropzone, Tick, Tracker, clientStep, dayLong, dayShort, dm, dueShort, hmrcDue, periodName, periodWord } from "../../components/journey";
@@ -245,7 +247,7 @@ function ItemCard({ issue: i, run, reload, onResend }: { issue: any; run: any; r
   const answers = answersFor(i.code, i.clearableBy);
   const call = async (path: string, json: unknown) => {
     setBusy(true); setErr("");
-    try { await api(path, { json }); setForm(null); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    try { await (json instanceof FormData ? api(path, { method: "POST", body: json }) : api(path, { json })); setForm(null); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const choose = (a: ClientAnswer) => {
     if (a.effect === "resend") return onResend();
@@ -281,25 +283,51 @@ function ItemCard({ issue: i, run, reload, onResend }: { issue: any; run: any; r
   );
 }
 
-function StarterForm({ issue, busy, onSave, onCancel }: { issue: any; busy: boolean; onSave: (v: any) => void; onCancel: () => void }) {
+function StarterForm({ issue, busy, onSave, onCancel }: { issue: any; busy: boolean; onSave: (v: unknown) => void; onCancel: () => void }) {
   const guess = /\(([^)]+)\)/.exec(issue.title)?.[1]?.split(" ") ?? [];
-  const [v, setV] = useState({ forename: guess[0] ?? "", surname: guess.slice(1).join(" "), dateOfBirth: "", niNumber: "", sortCode: "", accountNumber: "" });
+  const [v, setV] = useState({ forename: guess[0] ?? "", surname: guess.slice(1).join(" "), dateOfBirth: "", niNumber: "", startDate: "", sortCode: "", accountNumber: "" });
+  const [pdf, setPdf] = useState<{ file: File; c: StarterChecklist } | null>(null);
+  const [checked, setChecked] = useState(false);
   const f = (k: keyof typeof v) => ({ value: v[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setV({ ...v, [k]: e.target.value }) });
+  const read = (file: File, c: StarterChecklist) => {
+    setPdf({ file, c }); setChecked(false);
+    setV({ ...v, forename: c.forenames || v.forename, surname: c.surname || v.surname, dateOfBirth: c.dateOfBirth ?? v.dateOfBirth, niNumber: c.niNumber || v.niNumber, startDate: c.startDate ?? v.startDate });
+  };
+  const submit = () => {
+    const body = { ...v, startDate: v.startDate || undefined, checklist: pdf ? { ...pick(pdf.c), fromPdf: true } : undefined };
+    if (!pdf) return onSave(body);
+    const fd = new FormData();
+    fd.set("data", JSON.stringify(body));
+    fd.set("file", pdf.file);
+    onSave(fd);
+  };
   return (
-    <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); onSave(v); }}>
+    <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      {!pdf ? <ChecklistDrop onRead={read} /> : (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 text-sm"><span className="font-semibold">Read from {pdf.file.name}. Check everything below against the form.</span><button type="button" className="text-xs font-semibold underline" onClick={() => setPdf(null)}>Remove</button></div>
+          <ChecklistAnswers c={pdf.c} />
+        </div>
+      )}
       <p className="text-xs text-slate-500">These go straight to your payroll team and are never shown in full again. We confirm bank details with the employee before paying them.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div><label className="label">First name</label><input className="input" required {...f("forename")} /></div>
         <div><label className="label">Last name</label><input className="input" required {...f("surname")} /></div>
         <div><label className="label">Date of birth</label><input className="input" type="date" required {...f("dateOfBirth")} /></div>
-        <div><label className="label">NI number (if they have one)</label><input className="input" placeholder="QQ123456C" {...f("niNumber")} /></div>
+        <div><label className="label">NI number (if they have one)</label><input className="input" placeholder="AB123456C" {...f("niNumber")} /></div>
+        <div><label className="label">Start date</label><input className="input" type="date" {...f("startDate")} /></div>
+        <div className="hidden sm:block" />
         <div><label className="label">Sort code</label><input className="input" inputMode="numeric" placeholder="00-00-00" required {...f("sortCode")} /></div>
         <div><label className="label">Account number</label><input className="input" inputMode="numeric" placeholder="8 digits" required {...f("accountNumber")} /></div>
       </div>
-      <div className="flex gap-2"><button className="btn-primary" disabled={busy}>Save details</button><button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button></div>
+      {pdf && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={checked} onChange={(e) => setChecked(e.target.checked)} /><span>I've checked these details match their starter checklist. The checklist is sent to your payroll team with them.</span></label>}
+      <div className="flex gap-2"><button className="btn-primary" disabled={busy || (!!pdf && !checked)}>Save details</button><button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button></div>
     </form>
   );
 }
+
+/** The checklist answers the server keeps (names, dates and NI come from the form fields above, which may have been corrected). */
+const pick = (c: StarterChecklist) => ({ gender: c.gender, address: c.address, postcode: c.postcode, country: c.country, statement: c.statement, studentLoanExempt: c.studentLoanExempt, loanPlans: c.loanPlans, declarationDate: c.declarationDate });
 
 function DetailForm({ kind, busy, onSave, onCancel }: { kind: "dob" | "ni"; busy: boolean; onSave: (v: any) => void; onCancel: () => void }) {
   const [val, setVal] = useState("");

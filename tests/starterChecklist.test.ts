@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { readStarterChecklist, ukDateToIso, type PdfField, type PdfText } from "../src/engine/starterChecklist";
+
+// Made-up people only. Two layouts: one with named text boxes (agency copy) and one with generic names (another client's form).
+const T = (page: number, x: number, y: number, str: string): PdfText => ({ page, x, y, str, width: str.length * 5 });
+const box = (page: number, x: number, y: number, on: boolean, name = "CustomField"): PdfField => ({ page, name, value: on ? "Yes" : "Off", rect: [x, y, x + 12, y + 12], checkbox: true });
+const tx = (page: number, name: string, y: number, value: string, x = 185): PdfField => ({ page, name, value, rect: [x, y - 7, 558, y + 13], checkbox: false });
+
+function agency(o: { statement?: string[]; q9?: "yes" | "no" | "both" | null; plans?: number[]; decl?: boolean; dob?: string; ni?: string } = {}) {
+  const st = o.statement ?? ["C"], plans = o.plans ?? [];
+  const text = [
+    T(1, 237, 723, "Starter Checklist"), T(1, 63, 473, "Last name"), T(1, 63, 451, "First names"), T(1, 206, 427, "Male"), T(1, 249, 427, "Female"),
+    T(1, 63, 407, "Date of birth"), T(1, 63, 363, "Home address"), T(1, 189, 340, "Postcode"), T(1, 365, 340, "Country"),
+    T(1, 63, 322, "National Insurance"), T(1, 63, 309, "number"), T(1, 63, 291, "Employment start date"),
+    T(1, 60, 86, "Statement A applies to me"), T(1, 235, 86, "Statement B applies to me"), T(1, 410, 86, "Statement C applies to me"),
+    T(2, 63, 630, "If"), T(2, 72, 630, "No"), T(2, 85, 630, ", tick this box and go to question 10"),
+    T(2, 63, 606, "If"), T(2, 72, 606, "Yes"), T(2, 88, 606, ", tick this box and go straight to the Declaration"),
+    T(2, 85, 556, "Plan 1"), T(2, 149, 556, "Plan 2"), T(2, 213, 556, "Plan 4"), T(2, 279, 556, "Postgraduate Loan (England and Wales only)"),
+    T(2, 91, 248, "I confirm that the information I’ve given on this form is correct."), T(2, 42, 224, "Full name"), T(2, 410, 224, "Date"),
+  ];
+  const fields = [
+    tx(1, "Last name", 473, "Testperson"), tx(1, "First names", 451, "Alex Sam"), tx(1, "Male FemaleDate of birth", 407, o.dob ?? "03-02-1990"),
+    tx(1, "Male FemaleHome address", 385, "1 Example Street"), tx(1, "Male FemaleHome address_2", 363, "Testtown"),
+    tx(1, "Postcode", 340, "ZZ1 1ZZ"), tx(1, "Country", 340, "United Kingdom"), tx(1, "National Insurance number", 315, o.ni ?? "AB 12 34 56 C"),
+    tx(1, "Employment start date", 291, "01-12-2026"),
+    box(1, 191, 428, false), box(1, 236, 427, true),
+    box(1, 43, 86, st.includes("A")), box(1, 218, 86, st.includes("B")), box(1, 393, 86, st.includes("C")),
+    box(2, 44, 631, o.q9 === "no" || o.q9 === "both"), box(2, 44, 606, o.q9 === undefined || o.q9 === "yes" || o.q9 === "both"),
+    box(2, 69, 557, plans.includes(1)), box(2, 131, 556, plans.includes(2)), box(2, 195, 556, plans.includes(4)), box(2, 259, 555, false),
+    box(2, 78, 247, o.decl ?? true),
+    tx(2, "Full name", 224, "Alex Sam Testperson", 108), tx(2, "Date", 224, "28/11/2026", 456),
+  ];
+  return readStarterChecklist(fields, text);
+}
+
+describe("starter checklist reader", () => {
+  it("reads a filled-in agency checklist", () => {
+    const r = agency();
+    expect(r).toMatchObject({
+      surname: "Testperson", forenames: "Alex Sam", gender: "Female", dateOfBirth: "1990-02-03", address: ["1 Example Street", "Testtown"],
+      postcode: "ZZ1 1ZZ", niNumber: "AB123456C", startDate: "2026-12-01", statement: "C", studentLoanExempt: true, loanPlans: [],
+      declarationTicked: true, declarationName: "Alex Sam Testperson", declarationDate: "2026-11-28",
+    });
+    expect(r.warnings).toEqual([]);
+  });
+  it("reads student loan plans when they answer No", () => {
+    const r = agency({ statement: ["B"], q9: "no", plans: [2, 4] });
+    expect(r.statement).toBe("B");
+    expect(r.studentLoanExempt).toBe(false);
+    expect(r.loanPlans).toEqual(["Plan 2", "Plan 4"]);
+    expect(r.warnings).toEqual([]);
+  });
+  it("flags anything a person must check", () => {
+    expect(agency({ statement: [] }).warnings.join()).toMatch(/No statement/);
+    expect(agency({ statement: ["A", "C"] }).warnings.join()).toMatch(/More than one statement/);
+    expect(agency({ q9: "no" }).warnings.join()).toMatch(/no loan plan/);
+    expect(agency({ q9: "both" }).warnings.join()).toMatch(/Both Yes and No/);
+    expect(agency({ q9: null }).warnings.join()).toMatch(/isn't answered/);
+    expect(agency({ decl: false }).warnings.join()).toMatch(/declaration box isn't ticked/);
+    expect(agency({ ni: "AB123" }).warnings.join()).toMatch(/NI number/);
+    expect(agency({ dob: "31-02-1990" }).warnings.join()).toMatch(/Date of birth/);
+    expect(agency({ dob: "01-01-2015" }).warnings.join()).toMatch(/under-16s/);
+  });
+  it("reads a different client's layout with meaningless field names", () => {
+    const text = [
+      T(1, 40, 700, "Surname"), T(1, 40, 680, "Forename(s)"), T(1, 40, 660, "DOB"), T(1, 40, 640, "Your National Insurance number"),
+      T(1, 40, 620, "Date you start"), T(1, 60, 500, "Statement A"), T(1, 60, 480, "Statement B"), T(1, 60, 460, "Statement C"),
+      T(1, 60, 300, "I confirm the information I've given is correct"),
+    ];
+    const f = (n: number, y: number, v: string): PdfField => ({ page: 1, name: `Text${n}`, value: v, rect: [250, y - 5, 500, y + 12], checkbox: false });
+    const fields = [f(1, 700, "Example"), f(2, 680, "Jo"), f(3, 660, "1990-06-15"), f(4, 640, "ab123456d"), f(5, 620, "1/12/26"),
+      box(1, 44, 500, false, "Check Box1"), box(1, 44, 480, true, "Check Box2"), box(1, 44, 460, false, "Check Box3"), box(1, 44, 300, true, "Check Box4")];
+    const r = readStarterChecklist(fields, text);
+    expect(r).toMatchObject({ surname: "Example", forenames: "Jo", dateOfBirth: "1990-06-15", niNumber: "AB123456D", startDate: "2026-12-01", statement: "B", declarationTicked: true });
+    expect(r.warnings).toEqual([]); // no student loan boxes on this one-page form and no gender boxes: nothing to warn about there
+  });
+  it("reads UK dates day first", () => {
+    expect(ukDateToIso("05/01/1995")).toBe("1995-01-05");
+    expect(ukDateToIso("5.1.95")).toBe("1995-01-05");
+    expect(ukDateToIso("13/13/2020")).toBeNull();
+  });
+});
+
+describe("starter checklist PDF (made-up fixture, a different layout again)", () => {
+  it("reads the fillable PDF end to end", async () => {
+    const fs = await import("node:fs");
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const { extractFormAndText } = await import("../src/client/components/starterPdf");
+    const data = new Uint8Array(fs.readFileSync(new URL("./fixtures/demo-starter-checklist.pdf", import.meta.url)));
+    const doc = await getDocument({ data, verbosity: 0 }).promise;
+    const { fields, text } = await extractFormAndText(doc as any);
+    const r = readStarterChecklist(fields, text);
+    expect(r).toMatchObject({
+      surname: "Example", forenames: "Jamie Lee", gender: "Female", dateOfBirth: "1998-03-14", address: ["12 Sample Road", "Testford"], postcode: "ZZ9 9ZZ",
+      niNumber: "AB123456C", startDate: "2027-01-05", statement: "B", studentLoanExempt: false, loanPlans: ["Plan 2"], declarationTicked: true, declarationDate: "2027-01-02",
+    });
+    expect(r.warnings).toEqual([]);
+  });
+});
