@@ -195,7 +195,7 @@ export function parseBankCsvWithHeaders(text: string): BankFile {
   const head = (lines[0] ?? "").split(",").map(normHeader);
   const at = (n: string) => head.indexOf(normHeader(n));
   const iName = at("name"), iAmt = at("amount"), iSort = at("sortCode"), iAcc = at("accountNumber"), iRef = at("reference");
-  if (iName < 0 || iAmt < 0 || iSort < 0 || iAcc < 0) throw new ReportFormatError("Bank CSV needs name, amount, sortCode and accountNumber columns.");
+  if (iName < 0 || iAmt < 0 || iSort < 0 || iAcc < 0) throw new ReportFormatError("This isn't a bank payment file we recognise: it needs columns for the name, amount, sort code and account number.");
   const payments: BankPayment[] = lines.slice(1).map((l) => {
     const c = l.split(",");
     return { name: (c[iName] ?? "").trim(), amount: Number(c[iAmt]), sortCode: (c[iSort] ?? "").trim(), accountNumber: (c[iAcc] ?? "").trim(), reference: iRef >= 0 ? (c[iRef] ?? "").trim() : "" };

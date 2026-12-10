@@ -256,6 +256,11 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
       for (const f of files) {
         if (/\.pdf$/i.test(f.name)) continue;
         const data = (await readWorkbook(f)).sheets[0].data;
+        // Our own import file dropped back in: say what goes where.
+        if ((data[0] ?? []).map((x: unknown) => String(x ?? "").trim().toLowerCase()).join(",") === "employee reference,payment reference,hours,rate") {
+          notes.push(`${f.name} is the file that goes into Sage (step a). Here, drop what comes out of Sage after the payroll is run: the Payment Summary Part 1 report and the payslips and payment report PDFs.`);
+          continue;
+        }
         if (!part1) {
           try { part1 = parsePaymentSummaryPart1(data as any); notes.push(`${f.name}: Payment Summary Part 1, ${part1.length} people`); forClient.push(f); continue; }
           catch (e) { if (!(e instanceof ReportFormatError)) throw e; }
@@ -303,7 +308,7 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
         {needsReason && <button className="mt-2 text-sm font-semibold text-brand-600 underline" onClick={() => setForce2(true)}>Download anyway, with a reason</button>}
         {force2 && <ReasonModal title="Download the Sage file anyway" help="The file doesn't add up to the approved gross by more than rounding. Record why it's right to go ahead. This goes in the audit trail." cta="Download" onClose={() => setForce2(false)} onSubmit={async (reason) => { await download(reason); }} />}
         {dlNote && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{dlNote}</p>}
-        {run.status === "approved_for_processing" && run.sourceFileKey && <button className="mt-3 text-sm font-semibold text-brand-600 underline" onClick={() => setMatching(true)}>Something missing? Open the client's file and match columns again</button>}
+        {["approved_for_processing", "processing"].includes(run.status) && !rec && run.sourceFileKey && <button className="mt-3 text-sm font-semibold text-brand-600 underline" onClick={() => setMatching(true)}>Something missing? Open the client's file and match columns again</button>}
         {matching && <RereadFile run={run} client={client} docs={d.documents} onClose={() => setMatching(false)} onDone={reload} />}
       </div>
       <div className="card p-6">
@@ -328,13 +333,13 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
       </div>
       {rec && !rec.ok && <ReconciliationTable recon={rec} />}
       <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
-        <span className="text-sm text-slate-600">{rec?.ok ? "Sage matches. The client sees totals, changes and what money to have ready." : "Unlocks when Sage matches what the client approved."}</span>
+        <span className="text-sm text-slate-600">{rec?.ok ? "Sage matches. The client sees totals, changes and what money to have ready." : rec ? "Sage doesn't match yet. Fix it, or send anyway with a recorded reason." : "Drop Sage's reports above first. For a demo without Sage, you can send without them and give a reason."}</span>
         <div className="flex gap-2">
-          {rec && !rec.ok && <button className="btn-ghost" onClick={() => setForce(true)}>Send anyway</button>}
+          {!rec?.ok && <button className="btn-ghost" onClick={() => setForce(true)}>{rec ? "Send anyway" : "Send without Sage's reports"}</button>}
           <button className="btn-primary btn-lg" disabled={!rec?.ok} onClick={() => act("send-for-approval")}>Send to {client.name} for approval</button>
         </div>
       </div>
-      {force && <ReasonModal title="Send without a clean match" help="Sage doesn't match what the client approved. Record why it's still right to send it. This goes in the audit trail." cta="Send for approval" onClose={() => setForce(false)} onSubmit={async (reason) => { await api(`/runs/${run.id}/send-for-approval`, { json: { force: true, reason } }); await reload(); }} />}
+      {force && <ReasonModal title="Send without a clean match" help={rec ? "Sage doesn't match what the client approved. Record why it's still right to send it. This goes in the audit trail." : "No Sage reports have been checked, so the client gets no payslips or payment report to review. Record why (for example \"Demo without Sage\"). This goes in the audit trail."} cta="Send for approval" onClose={() => setForce(false)} onSubmit={async (reason) => { await api(`/runs/${run.id}/send-for-approval`, { json: { force: true, reason } }); await reload(); }} />}
     </>
   );
 }

@@ -660,7 +660,8 @@ app.get("/api/runs/:id/lines", async (c) => {
 app.post("/api/runs/:id/upload", async (c) => {
   const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
-  const staffBeforeSage = c.get("user").role === "staff" && run.status === "approved_for_processing"; // staff may still re-read before Sage
+  // Staff may still re-read the client's file until the client has Sage's figures to approve.
+  const staffBeforeSage = c.get("user").role === "staff" && ["approved_for_processing", "processing"].includes(run.status);
   if (!["awaiting_data", "client_fixing", "bureau_review"].includes(run.status) && !staffBeforeSage) return c.json({ error: "This payroll is already being processed. Message the bureau to make a change." }, 409);
   const form = await c.req.formData();
   const file = form.get("file") as File | null;
@@ -688,7 +689,7 @@ app.post("/api/runs/:id/upload", async (c) => {
   const key = (i: { code: string; employeeRef?: string | null; title: string }) => `${i.code}|${i.employeeRef ?? ""}|${i.title}`;
   const decided = new Map(previous.filter((p) => p.status !== "open" || p.clientAnswer).map((p) => [key(p), p]));
   // Staff re-reading a file the client already sent keeps it with staff, unless the new read needs the client.
-  const nextStatus = c.get("user").role === "staff" && ["bureau_review", "approved_for_processing"].includes(run.status)
+  const nextStatus = c.get("user").role === "staff" && ["bureau_review", "approved_for_processing", "processing"].includes(run.status)
     && !found.some((i) => { const p = decided.get(key(i)); return waitingOnClient({ ...i, status: p?.status ?? "open", clientAnswer: p?.clientAnswer ?? null }); }) ? "bureau_review" : "client_fixing";
   if (found.length) await insertMany(db, issues, found.map((i) => {
     const prev = decided.get(key(i));
@@ -698,7 +699,7 @@ app.post("/api/runs/:id/upload", async (c) => {
   }));
 
   await db.update(payRuns).set({ version, lines: mapped.lines, totals: totals(mapped.lines, statedGross), clientStatedGross: statedGross?.toFixed(2) ?? null,
-    sourceFileName: file?.name ?? run.sourceFileName, sourceFileKey: sourceFileKey ?? run.sourceFileKey, status: nextStatus, updatedAt: new Date() }).where(eq(payRuns.id, run.id));
+    sourceFileName: file?.name ?? run.sourceFileName, sourceFileKey: sourceFileKey ?? run.sourceFileKey, status: nextStatus, sageFileAt: null, updatedAt: new Date() }).where(eq(payRuns.id, run.id));
   await audit(c, `Test run on uploaded data (version ${version})`, { clientId: run.clientId, payRunId: run.id }, { lines: mapped.lines.length, blockers: found.filter((i) => i.severity === "blocker").length, warnings: found.filter((i) => i.severity === "warning").length });
   return c.json({ version, lines: mapped.lines.length, issues: found.length });
 });
