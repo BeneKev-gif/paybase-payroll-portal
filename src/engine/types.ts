@@ -15,7 +15,7 @@ export const PAY_ELEMENTS: { key: PayElement; label: string; kind: "hours" | "am
 
 /** Fields a client's payroll spreadsheet can be mapped to. */
 export type InputField =
-  | "employeeRef" | "forename" | "surname" | "site" | "comment"
+  | "employeeRef" | "forename" | "surname" | "fullName" | "site" | "comment"
   | "basicHours" | "basicRate" | "overtimeHours" | "overtimeRate"
   | "holidayHours" | "holidayRate" | "tronc" | "tips" | "bonus" | "ssp" | "deductions" | "total";
 
@@ -23,6 +23,7 @@ export const INPUT_FIELDS: { key: InputField; label: string; required?: boolean 
   { key: "employeeRef", label: "Employee number", required: true },
   { key: "forename", label: "Forename" },
   { key: "surname", label: "Surname" },
+  { key: "fullName", label: "Full name (first and last name in one column)" },
   { key: "site", label: "Site / location" },
   { key: "comment", label: "Comments" },
   { key: "basicHours", label: "Basic hours" },

@@ -4,6 +4,7 @@ import type { StarterChecklist } from "../../engine/starterChecklist";
 import { guessHeaderRow } from "../../engine/mapping";
 import { STARTER_COLUMNS, matchStarterColumns, rowToStarter, savedColumns, type StarterColumn, type StarterColumnMap } from "../../engine/starterSheet";
 import { Modal } from "./ui";
+import { BUREAU_NAME, bureau } from "../brand";
 import { ChecklistAnswers, PdfPages } from "./StarterChecklist";
 import { Dropzone } from "./journey";
 import { readStarterPdf } from "./starterPdf";
@@ -99,6 +100,20 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
     setSheet(null); start(list);
   };
 
+  // Payroll file: add everyone in one go with what the file holds; anything missing is then listed on People.
+  const [bulk, setBulk] = useState<{ added: number; notes: string[]; late: { payDate: string } | null } | null>(null);
+  const addAll = async () => {
+    if (!sheet) return;
+    setBusy(true); setErr("");
+    api(`/clients/${clientId}/starter-columns`, { json: { columns: savedColumns(headers, sheet.map), kind: "payrollFile" } }).catch(() => {});
+    try {
+      const people = sheetRows.map((r) => { const c = r.s.checklist; return { ...r.s.values, startDate: r.s.values.startDate || null, dateOfBirth: r.s.values.dateOfBirth || null,
+        checklist: { gender: c.gender, address: c.address, postcode: c.postcode, country: c.country, statement: c.statement, studentLoanExempt: c.studentLoanExempt, loanPlans: c.loanPlans, declarationDate: c.declarationDate, fromPdf: false } }; });
+      const res = await api<{ added: number; notes: string[]; late: { payDate: string } | null }>(`/clients/${clientId}/employees/starters`, { json: { people } });
+      setBulk(res); setSheet(null); onDone();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
   const next = (list: Item[]) => {
     const n = list.findIndex((x, i) => i > at && x.state === "todo" && x.c);
     const any = n >= 0 ? n : list.findIndex((x) => x.state === "todo" && x.c);
@@ -157,7 +172,15 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
     <Modal wide={!!cur || !!sheet} title={fromFile && !items.length ? "Add the new people from your payroll file" : items.length > 1 ? `Add new starters (${items.filter((x) => x.state === "added").length} of ${readable.length} added)` : "Add a new starter"} onClose={onClose}>
       {lateNote && <p className="mb-4 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">{lateNote}</p>}
       {progress}
-      {cur ? (
+      {bulk ? (
+        <div className="space-y-3 text-sm">
+          <p className="font-semibold">{bulk.added} {bulk.added === 1 ? "person" : "people"} added.</p>
+          <p className="text-slate-600">Anything still missing for them (date of birth, NI number, address, bank details) is listed on People, where you can fill it in now or later. {bureau(true)} check{BUREAU_NAME ? "s" : ""} every new starter before they're paid.</p>
+          {bulk.late && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sky-900">The cut-off for this payroll has passed, so they'll be paid from your next payroll.</p>}
+          {bulk.notes.length > 0 && <div className="rounded-lg bg-amber-50 p-3 text-amber-900"><p className="font-semibold">Please check:</p><ul className="mt-1 max-h-40 list-disc overflow-y-auto pl-5">{bulk.notes.map((n, i) => <li key={i}>{n}</li>)}</ul></div>}
+          <div className="flex justify-end"><button className="btn-primary" onClick={onClose}>Done</button></div>
+        </div>
+      ) : cur ? (
         <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr]">
           <div className="max-h-[75vh] overflow-y-auto rounded-xl bg-slate-100 p-3">
             {cur.file ? <PdfPages key={at} file={cur.file} /> : cur.row && (
@@ -190,8 +213,9 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
             ? <p className="text-sm text-slate-600">We'll add the new people in <b>{sheet.file.name}</b> from their rows. Any other details in the file (date of birth, NI number, address, bank) are picked up too. Check we've matched the columns right; we'll remember it for next time.</p>
             : <p className="text-sm text-slate-600"><b>{sheet.file.name}</b>: check we've matched the columns right. We'll remember this for your next sheet.</p>}
           {!fromFile && sheet.wb.sheets.length > 1 && <select className="input max-w-xs" value={sheet.idx} onChange={(e) => { const idx = Number(e.target.value); const d = sheet.wb.sheets[idx].data; setSheet({ ...sheet, idx, map: matchStarterColumns(headingsOf(d, guessHeaderRow(d)), saved) }); }}>{sheet.wb.sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}</select>}
+          <NamesChoice headers={headers} map={sheet.map} setMap={(map) => setSheet({ ...sheet, map })} rows={sheetRows.slice(0, 3)} />
           <div className="grid gap-3 md:grid-cols-3">
-            {STARTER_COLUMNS.map((c) => (
+            {STARTER_COLUMNS.filter((c) => !NAME_KEYS.includes(c.key)).map((c) => (
               <div key={c.key}><label className="label">{c.label}</label>
                 <select className="input" value={sheet.map[c.key] ?? ""} onChange={(e) => { const m = { ...sheet.map }; if (e.target.value === "") delete m[c.key]; else m[c.key] = Number(e.target.value); setSheet({ ...sheet, map: m }); }}>
                   <option value="">Not in the sheet</option>{headers.map((h, i) => h && <option key={i} value={i}>{h}</option>)}
@@ -199,8 +223,13 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
             ))}
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-slate-600">{fromFile && sheetRows.length < wanted.size ? `${sheetRows.length} of ${wanted.size} new people found with these columns. ` : `${sheetRows.length} ${fromFile ? "new " : ""}${sheetRows.length === 1 ? "person" : "people"} found. `}You'll check each one next.</span>
-            <div className="flex gap-2"><button className="btn-ghost" onClick={() => (fromFile ? onClose() : setSheet(null))}>{fromFile ? "Cancel" : "Back"}</button><button className="btn-primary" disabled={!sheetRows.length || sheet.map.employeeRef === undefined} onClick={useSheet}>{sheet.map.employeeRef === undefined ? "Match the employee number column" : `Check ${sheetRows.length} starter${sheetRows.length === 1 ? "" : "s"}`}</button></div>
+            <span className="text-sm text-slate-600">{fromFile && sheetRows.length < wanted.size ? `${sheetRows.length} of ${wanted.size} new people found with these columns. ` : `${sheetRows.length} ${fromFile ? "new " : ""}${sheetRows.length === 1 ? "person" : "people"} found. `}{fromFile && sheetRows.length > 1 ? "Add them all now, or check each one first." : "You'll check each one next."}</span>
+            <div className="flex flex-wrap gap-2"><button className="btn-ghost" onClick={() => (fromFile ? onClose() : setSheet(null))}>{fromFile ? "Cancel" : "Back"}</button>
+              {fromFile && sheetRows.length > 1 && sheet.map.employeeRef !== undefined && <button className="btn-ghost" disabled={busy} onClick={useSheet}>Check each one first</button>}
+              {fromFile && sheetRows.length > 1 && sheet.map.employeeRef !== undefined
+                ? <button className="btn-primary" disabled={busy} onClick={addAll}>{busy ? "Adding…" : `Add all ${sheetRows.length} now`}</button>
+                : <button className="btn-primary" disabled={!sheetRows.length || sheet.map.employeeRef === undefined} onClick={useSheet}>{sheet.map.employeeRef === undefined ? "Match the employee number column" : `Check ${sheetRows.length} starter${sheetRows.length === 1 ? "" : "s"}`}</button>}
+            </div>
           </div>
         </div>
       ) : done ? (
@@ -220,5 +249,44 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
         </div>
       )}
     </Modal>
+  );
+}
+
+const NAME_KEYS: StarterColumn[] = ["forename", "surname", "fullName"];
+
+/** Names: one column with the full name, or separate first and last name columns, with a preview of how they read. */
+function NamesChoice({ headers, map, setMap, rows }: { headers: string[]; map: StarterColumnMap; setMap: (m: StarterColumnMap) => void; rows: { cells: Cell[]; s: { values: { forename: string; surname: string } } }[] }) {
+  const full = map.fullName !== undefined || (map.forename === undefined && map.surname === undefined);
+  const pick = (k: StarterColumn, v: string) => { const m = { ...map }; if (v === "") delete m[k]; else m[k] = Number(v); setMap(m); };
+  const mode = (one: boolean) => {
+    const m = { ...map };
+    if (one) { m.fullName = m.fullName ?? m.forename ?? m.surname; delete m.forename; delete m.surname; if (m.fullName === undefined) delete m.fullName; }
+    else { delete m.fullName; }
+    setMap(m);
+  };
+  const sel = (k: StarterColumn, label: string) => (
+    <div><label className="label">{label}</label>
+      <select className="input" value={map[k] ?? ""} onChange={(e) => pick(k, e.target.value)}>
+        <option value="">Choose the column</option>{headers.map((h, i) => h && <option key={i} value={i}>{h}</option>)}
+      </select></div>
+  );
+  return (
+    <div className="rounded-xl border border-slate-200 p-4">
+      <div className="mb-2 font-semibold">Names</div>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+        <label className="flex items-center gap-2"><input type="radio" checked={full} onChange={() => mode(true)} /> One column has the full name</label>
+        <label className="flex items-center gap-2"><input type="radio" checked={!full} onChange={() => mode(false)} /> First and last names are in separate columns</label>
+      </div>
+      <div className="mt-3 grid gap-3 md:grid-cols-3">{full ? sel("fullName", "Full name") : <>{sel("forename", "First name(s)")}{sel("surname", "Last name")}</>}</div>
+      {rows.length > 0 && (map.fullName !== undefined || map.surname !== undefined) && (
+        <div className="mt-3 text-sm text-slate-600">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">How the first few names read</div>
+          <ul className="mt-1 space-y-0.5">{rows.map((r, i) => (
+            <li key={i}>{full && map.fullName !== undefined ? <>{String(r.cells[map.fullName] ?? "")} → </> : null}first: <b>{r.s.values.forename || "?"}</b>, last: <b>{r.s.values.surname || "?"}</b></li>
+          ))}</ul>
+          {full && <p className="mt-1 text-xs text-slate-500">"Smith, Jane" is read as last name first. Otherwise the last word is the last name. You can correct any of them later on People.</p>}
+        </div>
+      )}
+    </div>
   );
 }

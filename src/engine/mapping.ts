@@ -1,4 +1,5 @@
 import { parseNumber } from "./money";
+import { splitName } from "./names";
 import { INPUT_FIELDS, type ColumnMapping, type InputField, type Issue, type PayLine } from "./types";
 
 export type Cell = string | number | boolean | Date | null | undefined;
@@ -30,9 +31,10 @@ export function guessHeaderRow(sheet: Sheet): number {
 /** Suggests a mapping from header names using simple synonyms. Staff confirm it before it is saved. */
 export function suggestColumns(headers: string[]): Partial<Record<InputField, string>> {
   const syn: Record<InputField, string[]> = {
-    employeeRef: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "staffno", "staffid", "employeeid", "ref"],
+    employeeRef: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "worksnumber", "worksno", "staffno", "staffid", "employeeid", "candidateid", "workerid", "ref", "id"],
     forename: ["employeename", "forename", "firstname", "first", "givenname"],
     surname: ["surname", "lastname", "familyname"],
+    fullName: ["name", "fullname", "candidate", "candidatename", "workername", "staffname", "employee"],
     site: ["site", "location", "venue", "branch", "store"],
     comment: ["comments", "comment", "notes", "note"],
     basicHours: ["basichours", "hours", "hrs", "hoursworked", "normalhours"],
@@ -54,6 +56,9 @@ export function suggestColumns(headers: string[]): Partial<Record<InputField, st
     const hit = headers.find((h) => !used.has(h) && names.includes(normHeader(h)));
     if (hit) { out[field] = hit; used.add(hit); }
   }
+  // "Employee Name" with no surname column holds the whole name.
+  if (out.forename && !out.surname && !out.fullName) { out.fullName = out.forename; delete out.forename; }
+  if (out.fullName && out.forename && out.surname) delete out.fullName;
   return out;
 }
 
@@ -98,6 +103,15 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
     return v;
   };
 
+  // First and last name from their own columns, or split from one full-name column (also when both point at one column).
+  const oneColumn = colIndex.fullName !== undefined ? "fullName" : colIndex.forename !== undefined && colIndex.forename === colIndex.surname ? "forename" : null;
+  const names = (row: Cell[]) => {
+    if (oneColumn && (colIndex.forename === undefined || colIndex.forename === colIndex.surname || colIndex.surname === undefined)) {
+      const n = splitName(String(get(row, oneColumn) ?? ""));
+      return { forename: n.forename, surname: n.surname };
+    }
+    return { forename: String(get(row, "forename") ?? "").trim(), surname: String(get(row, "surname") ?? "").trim() };
+  };
   const lines: PayLine[] = [];
   for (let r = headerRow + 1; r < sheet.length; r++) {
     const row = sheet[r] ?? [];
@@ -111,8 +125,7 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
     lines.push({
       rowNumber,
       employeeRef: ref,
-      forename: String(get(row, "forename") ?? "").trim(),
-      surname: String(get(row, "surname") ?? "").trim(),
+      ...names(row),
       site: rule ? rule.site : mapping.defaultSite,
       comment: String(get(row, "comment") ?? "").trim(),
       basicHours: num(row, "basicHours", rowNumber),

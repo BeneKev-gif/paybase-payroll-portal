@@ -4,6 +4,7 @@
  * one-at-a-time check as a starter checklist PDF.
  */
 import { normHeader } from "./mapping";
+import { splitName } from "./names";
 import { NI_PATTERN, ukDateToIso, type LoanPlan, type StarterChecklist } from "./starterChecklist";
 
 export type StarterColumn =
@@ -11,10 +12,10 @@ export type StarterColumn =
   | "address1" | "address2" | "town" | "postcode" | "statement" | "studentLoan" | "sortCode" | "accountNumber";
 
 export const STARTER_COLUMNS: { key: StarterColumn; label: string; syn: string[] }[] = [
-  { key: "employeeRef", label: "Employee number", syn: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "payrollnumber", "ref", "reference"] },
+  { key: "employeeRef", label: "Employee number", syn: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "payrollnumber", "worksnumber", "worksno", "candidateid", "workerid", "staffid", "employeeid", "ref", "reference", "id"] },
   { key: "forename", label: "First name(s)", syn: ["forename", "forenames", "firstname", "firstnames", "givenname"] },
   { key: "surname", label: "Last name", syn: ["surname", "lastname", "familyname"] },
-  { key: "fullName", label: "Full name (if no separate first and last name)", syn: ["name", "fullname", "employeename"] },
+  { key: "fullName", label: "Full name (if no separate first and last name)", syn: ["name", "fullname", "employeename", "candidate", "candidatename", "workername", "staffname", "employee"] },
   { key: "dateOfBirth", label: "Date of birth", syn: ["dateofbirth", "dob", "birthdate"] },
   { key: "niNumber", label: "NI number", syn: ["ninumber", "nino", "ni", "nationalinsurancenumber", "nationalinsurance", "nino"] },
   { key: "startDate", label: "Start date", syn: ["startdate", "employmentstartdate", "datestarted", "workstartdate", "datejoined"] },
@@ -36,10 +37,13 @@ export function matchStarterColumns(headers: string[], saved?: Partial<Record<St
   const norm = headers.map(normHeader);
   const used = new Set<number>();
   const m: StarterColumnMap = {};
+  // One saved heading for both first and last name means the column holds the full name.
+  const s = { ...saved };
+  if (s.forename && s.surname && normHeader(s.forename) === normHeader(s.surname)) { s.fullName ??= s.forename; delete s.forename; delete s.surname; }
   for (const c of STARTER_COLUMNS) {
-    const want = saved?.[c.key];
+    const want = s[c.key];
     const i = want ? norm.indexOf(normHeader(want)) : -1;
-    if (i >= 0) { m[c.key] = i; used.add(i); }
+    if (i >= 0 && !used.has(i)) { m[c.key] = i; used.add(i); }
   }
   for (const c of STARTER_COLUMNS) {
     if (m[c.key] !== undefined) continue;
@@ -47,6 +51,8 @@ export function matchStarterColumns(headers: string[], saved?: Partial<Record<St
     if (i >= 0) { m[c.key] = i; used.add(i); }
   }
   if (m.forename !== undefined && m.surname !== undefined) delete m.fullName;
+  // A lone "name" column guessed as first name with no last name column is the full name.
+  if (m.forename !== undefined && m.surname === undefined && m.fullName === undefined) { m.fullName = m.forename; delete m.forename; }
   return m;
 }
 
@@ -77,9 +83,9 @@ export function rowToStarter(row: Cell[], m: StarterColumnMap): StarterRow {
   const full = str("fullName");
   if (full && !forename && surname) forename = full.toLowerCase().endsWith(` ${surname.toLowerCase()}`) ? full.slice(0, -surname.length - 1) : full;
   else if (full && (!forename || !surname)) {
-    const parts = full.split(" ");
-    surname ||= parts.pop() ?? ""; forename ||= parts.join(" ");
-    w.push("First and last name were split from one name column. Check the split.");
+    const n = splitName(full);
+    surname ||= n.surname; forename ||= n.forename;
+    if (n.unsure) w.push(`"${full}" was split into first names "${n.forename}" and last name "${n.surname}". Check the split.`);
   }
   const date = (k: StarterColumn, label: string) => {
     const v = raw(k);
@@ -105,7 +111,7 @@ export function rowToStarter(row: Cell[], m: StarterColumnMap): StarterRow {
   const address = [str("address1"), str("address2"), str("town")].filter(Boolean);
   const sc = str("sortCode").replace(/\D/g, ""), acc = str("accountNumber").replace(/\D/g, "");
   if (!forename || !surname) w.push("No name found.");
-  if (!dob) w.push("No date of birth.");
+  if (!dob && m.dateOfBirth !== undefined) w.push("No date of birth.");
   return {
     values: {
       employeeRef: str("employeeRef"), forename, surname, dateOfBirth: dob ?? "", niNumber: ni, startDate: start ?? "",

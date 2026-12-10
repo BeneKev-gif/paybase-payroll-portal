@@ -183,7 +183,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
       </div>
       {adding && file && wb && read && (
         <AddStarter clientId={client.id} staff={false} savedMap={client.config?.payrollFileStarterColumns}
-          fromFile={{ file, wb, idx: sheetIdx, refs: read.newPeople.map((p) => p.ref), seed: { employeeRef: cols.employeeRef, forename: cols.forename, surname: cols.surname } }}
+          fromFile={{ file, wb, idx: sheetIdx, refs: read.newPeople.map((p) => p.ref), seed: { employeeRef: cols.employeeRef, forename: cols.forename, surname: cols.surname, fullName: cols.fullName } }}
           onClose={() => { setAdding(false); loadStaff(); }} onDone={loadStaff} />
       )}
       <aside className="card h-fit p-5 text-sm">
