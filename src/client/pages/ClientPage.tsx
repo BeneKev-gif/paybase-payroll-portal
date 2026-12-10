@@ -6,7 +6,7 @@ import { Empty, Modal, StatusPill, Tabs } from "../components/ui";
 import { Messages } from "../components/Messages";
 import { MappingEditor } from "../components/MappingEditor";
 import { AddStarter } from "../components/AddStarter";
-import { FillDetails } from "../components/FillDetails";
+import { EditEmployee } from "../components/EditEmployee";
 import { missingEmployeeInfo } from "../../engine/employeeInfo";
 import { EmployeeImport } from "../components/EmployeeImport";
 
@@ -95,7 +95,7 @@ function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: s
       {incomplete.length > 0 ? (
         <div className="card flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50 p-5">
           <div><h3 className="font-semibold text-amber-900">{incomplete.length} {incomplete.length === 1 ? "person needs" : "people need"} details before we can pay them properly</h3>
-            <p className="mt-0.5 text-sm text-amber-800">{staff ? "The client sees this list on their People page." : "Fill these in now and payroll day goes quicker. Click a name's button to add what's missing."}</p></div>
+            <p className="mt-0.5 text-sm text-amber-800">{staff ? "The client sees this list on their People page." : "Fill these in now and payroll day goes quicker. Click anyone to add what's missing or change their details."}</p></div>
           <button className="btn-ghost bg-white" onClick={() => setOnlyMissing(!onlyMissing)}>{onlyMissing ? "Show everyone" : "Show only these"}</button>
         </div>
       ) : rows.length > 0 && <div className="card border-emerald-200 bg-emerald-50 p-4 text-sm font-medium text-emerald-800">Everyone has the details we need.</div>}
@@ -105,25 +105,25 @@ function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: s
         <div className="flex gap-2"><button className={staff ? "btn-ghost" : "btn-primary"} onClick={() => setAdding(true)}>Add new starter</button>{staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button>}</div>
       </div>
       {adding && <AddStarter clientId={clientId} staff={staff} savedMap={savedMap} onClose={() => { setAdding(false); onConfigChanged(); }} onDone={load} />}
-      {filling && <FillDetails clientId={clientId} emp={filling} missing={missingEmployeeInfo(filling)} onClose={() => setFilling(null)} onDone={load} />}
+      {filling && <EditEmployee clientId={clientId} emp={filling} staff={staff} onClose={() => setFilling(null)} onDone={load} />}
       {importing && <EmployeeImport clientId={clientId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       <div className="card overflow-x-auto">
         <table className="w-full whitespace-nowrap">
           <thead className="bg-slate-50"><tr><th className="th">Ref</th><th className="th">Name</th><th className="th">Date of birth</th><th className="th">NI number</th><th className="th">Bank</th><th className="th">Holiday balance</th><th className="th">Status</th><th className="th" /></tr></thead>
           <tbody className="divide-y divide-slate-100">{list.map((r) => {
-            const m = needs(r), all = missingEmployeeInfo(r);
+            const m = needs(r);
             return (
-              <tr key={r.id}>
+              <tr key={r.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setFilling(r)}>
                 <td className="td font-medium">{r.employeeRef}</td><td className="td">{r.forename} {r.surname}</td><td className="td">{date(r.dateOfBirth)}</td><td className="td font-mono text-xs">{r.niNumber ?? "–"}</td>
                 <td className="td font-mono text-xs">{r.sortCode ? `${r.sortCode} ${r.accountNumber}` : "–"}</td>
                 <td className="td tabular-nums">{r.holidayBalanceHours != null ? `${r.holidayBalanceHours} h` : "–"}</td>
                 <td className="td">{r.leaveDate ? <span className="pill bg-slate-100">Left {date(r.leaveDate)}</span> : m.length ? <span className="pill bg-amber-100 text-amber-800" title={m.map((x) => `${x.label}: ${x.why}`).join("\n")}>Needs {m.map((x) => short[x.field]).join(", ")}</span> : bankToConfirm(r) ? <span className="pill bg-sky-100 text-sky-800">{staff ? "Bank to confirm by phone" : "We're confirming bank details"}</span> : <span className="pill bg-emerald-100 text-emerald-800">Complete</span>}</td>
-                <td className="td text-right">{!r.leaveDate && all.length > 0 && <button className={m.length ? "btn-primary !py-1 text-xs" : "text-xs font-semibold underline"} onClick={() => setFilling(r)}>{m.length ? "Add missing details" : "Add NI number"}</button>}</td>
+                <td className="td text-right">{m.length > 0 && !r.leaveDate ? <span className="btn-primary !py-1 text-xs">Add missing details</span> : <span className="text-xs font-semibold text-slate-500">Edit</span>}</td>
               </tr>);
           })}</tbody>
         </table>
       </div>
-      {!staff && <p className="text-xs text-slate-500">To change details we already hold, or bank details, send us a message. Bank detail changes are always confirmed by us before they are used.</p>}
+      <p className="text-xs text-slate-500">Click anyone to change their details. {staff ? "Bank changes stay unconfirmed until someone phones the employee." : "If you change bank details, we phone the employee to confirm them before we pay into the new account."}</p>
     </div>
   );
 }
