@@ -68,7 +68,8 @@ jobs:
           id=$(jq -r '.[] | select(.name=="paybase-db") | .uuid' /tmp/d1 | head -1)
           if [ -z "$id" ]; then
             scripts/ci-run.sh "Create D1 database" npx wrangler d1 create paybase-db --jurisdiction eu || exit 1
-            id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name=="paybase-db") | .uuid' | head -1)
+            scripts/ci-run.sh "List D1 databases" npx wrangler d1 list --json > /tmp/d1 || exit 1
+            id=$(jq -r '.[] | select(.name=="paybase-db") | .uuid' /tmp/d1 | head -1)
           fi
           [ -n "$id" ] || { echo "::error::Could not create or find the D1 database"; exit 1; }
           sed -i "s/REPLACE_WITH_D1_ID/$id/" wrangler.jsonc
