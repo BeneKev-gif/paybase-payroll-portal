@@ -151,3 +151,12 @@ describe("48-hour cut-off", async () => {
     expect(missedRun([{ payDate: "2026-12-18", status: "completed" }], new Date("2026-12-17T09:00:00Z"))).toBeNull();
   });
 });
+
+describe("Sage Payment Summary Part 1 with 'Works Number' (weekly client layout)", async () => {
+  const { parsePaymentSummaryPart1 } = await import("../src/engine/sageReports");
+  it("reads it the same as E'ee Ref", () => {
+    const sheet = [[null, "Works\nNumber", "Employee\nName", "Total\nGross\n", "Taxable\nGross", "Student\nLoan", "PAYE", "Employee\nNIC", "Employee\nPension*", "SSP", "Net\nPay"],
+      [null, "17", "Made Up", 939.49, 939.49, 32, 187.8, 55.8, 32.78, 0, 631.11]];
+    expect(parsePaymentSummaryPart1(sheet as any)).toEqual([{ employeeRef: "17", name: "Made Up", gross: 939.49, paye: 187.8, employeeNic: 55.8, employeePension: 32.78, studentLoan: 32, ssp: 0, net: 631.11 }]);
+  });
+});

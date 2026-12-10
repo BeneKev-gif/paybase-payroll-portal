@@ -199,10 +199,13 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
       // Work out which file is which from its contents, so staff can drop them in any order.
       let part1: ReturnType<typeof parsePaymentSummaryPart1> | null = null;
       const rest: { f: File; data: any }[] = [];
+      // PDFs (payslips, the payment report as Sage prints it) go to the client with the approval request.
+      const forClient: File[] = files.filter((f) => /\.pdf$/i.test(f.name));
       for (const f of files) {
+        if (/\.pdf$/i.test(f.name)) continue;
         const data = (await readWorkbook(f)).sheets[0].data;
         if (!part1) {
-          try { part1 = parsePaymentSummaryPart1(data as any); notes.push(`${f.name}: Payment Summary Part 1, ${part1.length} people`); continue; }
+          try { part1 = parsePaymentSummaryPart1(data as any); notes.push(`${f.name}: Payment Summary Part 1, ${part1.length} people`); forClient.push(f); continue; }
           catch (e) { if (!(e instanceof ReportFormatError)) throw e; }
         }
         rest.push({ f, data });
@@ -219,6 +222,11 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
         }
       }
       if (rows) await api(`/runs/${run.id}/sage-summary`, { json: { rows, fileName: files.map((f) => f.name).join(", ") } });
+      for (const f of forClient) {
+        const fd = new FormData(); fd.append("file", f); fd.append("kind", "report"); fd.append("visibleToClient", "false");
+        await api(`/runs/${run.id}/documents`, { method: "POST", body: fd });
+        notes.push(`${f.name}: ${/\.pdf$/i.test(f.name) ? "saved" : "also saved"} for the client. They see it when you send the payroll for approval.`);
+      }
       for (const b of banks) {
         const fd = new FormData(); fd.append("bankFile", b);
         const r = await fetch(`/api/runs/${run.id}/outputs`, { method: "POST", body: fd });
@@ -243,12 +251,12 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
       <div className="card p-6">
         <div className="eyebrow">b.</div>
         <h2 className="font-semibold">In Sage</h2>
-        <p className="mt-1 text-sm text-slate-600">Import payments, process the payroll, then export Payment Summary parts 1 and 2 and the bank file. Save them straight from Sage, without opening them in Excel.</p>
+        <p className="mt-1 text-sm text-slate-600">Import payments, process the payroll, then export Payment Summary parts 1 and 2 and the bank file, plus the payslips and payment report PDFs for the client. Save them straight from Sage, without opening them in Excel.</p>
       </div>
       <div className="card p-6">
         <div className="eyebrow">c.</div>
         <h2 className="mb-3 font-semibold">Drop Sage's reports here</h2>
-        <Dropzone multiple accept=".xlsx,.csv,.txt" onFiles={drop} title={busy ? "Checking every person…" : "Drop the 3 files at once, or click to choose"} hint="Payment Summary Part 1, Part 2 and the bank file" />
+        <Dropzone multiple accept=".xlsx,.csv,.txt,.pdf" onFiles={drop} title={busy ? "Checking every person…" : "Drop Sage's files at once, or click to choose"} hint="Payment Summary Part 1 (spreadsheet), Part 2, the bank file, and the PDFs the client signs off: payslips and the payment report" />
         {msg.length > 0 && <ul className="mt-3 space-y-1 text-xs text-slate-600">{msg.map((m, k) => <li key={k}>{m}</li>)}</ul>}
         {rec && (
           <div className={`mt-4 rounded-xl p-4 text-sm ${rec.ok ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}>

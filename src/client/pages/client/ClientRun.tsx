@@ -392,6 +392,7 @@ function Approve({ d, reload }: { d: any; reload: () => Promise<void> }) {
     if (comparison.grossBefore) changes.push({ text: `Gross pay ${diff >= 0 ? "up" : "down"} from ${gbp(comparison.grossBefore)} to ${gbp(comparison.grossNow)}`, amount: `${diff >= 0 ? "+" : ""}${((diff / comparison.grossBefore) * 100).toFixed(1)}%` });
   }
   const reports = d.documents.filter((x: any) => x.kind !== "source");
+  const perPerson: any[] = [...(run.sageSummary ?? [])].sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
       <div className="space-y-5">
@@ -410,6 +411,21 @@ function Approve({ d, reload }: { d: any; reload: () => Promise<void> }) {
           <Fig label="Gross pay" value={gbp(gross)} />
           <Fig label="Take-home to staff" value={gbp(net)} />
           <Fig label="Total cost to you" value={erCost !== null ? gbp((gross ?? 0) + erCost) : "–"} hint={erCost !== null ? "incl. employer NI and pension" : undefined} />
+        </div>
+        <div className="card p-5">
+          <h3 className="font-semibold">{approved ? "Payslips and reports" : "Check your payslips and payment report"}</h3>
+          {!approved && <p className="mt-1 text-sm text-slate-600">These are the reports from this payroll. Open them and check them before you approve.</p>}
+          <div className="mt-3">{reports.length ? <Documents run={run} docs={reports} staff={false} reload={reload} /> : <p className="text-sm text-slate-500">Your payroll team will add them here.</p>}</div>
+          {perPerson.length > 0 && (
+            <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold text-brand-700">See pay for each person ({perPerson.length})</summary>
+              <div className="mt-2 max-h-96 overflow-auto"><table className="w-full whitespace-nowrap tabular-nums">
+                <thead className="sticky top-0 bg-white text-left text-xs text-slate-500"><tr><th className="py-1.5 pr-3">Ref</th><th className="pr-3">Name</th><th className="pr-3 text-right">Gross</th><th className="pr-3 text-right">Tax</th><th className="pr-3 text-right">NI</th><th className="pr-3 text-right">Pension</th><th className="pr-3 text-right">Student loan</th><th className="text-right">Take-home</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">{perPerson.map((r: any) => (
+                  <tr key={r.employeeRef}><td className="py-1.5 pr-3 text-slate-500">{r.employeeRef}</td><td className="pr-3">{r.name}</td><td className="pr-3 text-right">{gbp(r.gross)}</td><td className="pr-3 text-right">{gbp(r.paye)}</td><td className="pr-3 text-right">{gbp(r.employeeNic)}</td><td className="pr-3 text-right">{gbp(r.employeePension)}</td><td className="pr-3 text-right">{r.studentLoan ? gbp(r.studentLoan) : "–"}</td><td className="text-right font-semibold">{gbp(r.net)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            </details>
+          )}
         </div>
         {changes.length > 0 && (
           <div className="card p-5">
@@ -452,10 +468,6 @@ function Approve({ d, reload }: { d: any; reload: () => Promise<void> }) {
         {err && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
       </div>
       <aside className="space-y-4">
-        <div className="card p-5">
-          <h3 className="mb-3 font-semibold">Payslips and reports</h3>
-          {reports.length ? <Documents run={run} docs={reports} staff={false} reload={reload} /> : <p className="text-sm text-slate-500">Your payroll team will add them here.</p>}
-        </div>
         <details className="card p-5 text-sm"><summary className="cursor-pointer font-semibold">Messages about this payroll</summary><div className="mt-3"><Messages clientId={client.id} runId={run.id} /></div></details>
       </aside>
     </div>

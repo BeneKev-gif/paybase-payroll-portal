@@ -133,7 +133,7 @@ export interface PaymentSummaryRow {
 /** Sage "Payment Summary (Part 1)": per-employee gross, deductions and net. */
 export function parsePaymentSummaryPart1(sheet: Sheet): PaymentSummaryRow[] {
   const found = locate(sheet, {
-    ref: ["E'ee Ref", "Employee Ref", "Employee Reference"],
+    ref: ["E'ee Ref", "Employee Ref", "Employee Reference", "Works Number", "Works No"],
     name: ["Employee Name"],
     gross: ["Total Gross"],
     paye: ["PAYE"],
@@ -157,7 +157,7 @@ export function parsePaymentSummaryPart1(sheet: Sheet): PaymentSummaryRow[] {
 /** Sage "Payment Summary (Part 2)": employer NI and pension. Merged into Part 1 rows by employee reference. */
 export function mergePaymentSummaryPart2(part1: PaymentSummaryRow[], sheet: Sheet): { rows: PaymentSummaryRow[]; unmatched: string[] } {
   const found = locate(sheet, {
-    ref: ["E'ee Ref", "Employee Ref"],
+    ref: ["E'ee Ref", "Employee Ref", "Works Number", "Works No"],
     niable: ["NI'able Earnings"],
     erNic: ["Employer NI Contribution"],
     erPen: ["Employer Pension*", "Employer Pension"],
