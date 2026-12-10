@@ -1,3 +1,4 @@
+import { requiredDetails } from "./employeeInfo";
 import { gbp, round2 } from "./money";
 import { applicableRate, ratesOn } from "./nmw";
 import type { ClientConfig, Employee, Issue, PayLine, RunTotals } from "./types";
@@ -38,6 +39,7 @@ export function totals(lines: PayLine[], clientStatedGross: number | null = null
 export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
   const issues: Issue[] = [];
   const master = new Map(ctx.employees.map((e) => [e.employeeRef, e]));
+  const required = requiredDetails(ctx.config);
   const byEmp = new Map<string, PayLine[]>();
   for (const l of lines) byEmp.set(l.employeeRef, [...(byEmp.get(l.employeeRef) ?? []), l]);
 
@@ -99,7 +101,7 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
           title: swapped === masterName ? `Forename and surname swapped for ${ref}` : `Name differs from payroll record for ${ref}`,
           detail: `File: ${first.forename} ${first.surname}. Payroll record: ${emp.forename} ${emp.surname}.` });
       }
-      if (!emp.niNumber) issues.push({ code: "MISSING_NI", severity: "warning", clearableBy: "client", employeeRef: ref, title: `No NI number for ${ref} (${name})`, detail: "Payroll can run, but HMRC needs the NI number. Please supply it." });
+      if (!emp.niNumber) issues.push({ code: "MISSING_NI", severity: required.includes("niNumber") ? "warning" : "info", clearableBy: "client", employeeRef: ref, title: `No NI number for ${ref} (${name})`, detail: "Payroll can run, but HMRC needs the NI number. Please supply it." });
       else if (!/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/i.test(emp.niNumber.replace(/\s/g, ""))) issues.push({ code: "BAD_NI", severity: "warning", clearableBy: "client", employeeRef: ref, title: `NI number for ${ref} looks wrong`, detail: `"${emp.niNumber}" is not a valid NI number format.` });
       if (!emp.sortCode || !emp.accountNumber) issues.push({ code: "MISSING_BANK", severity: "blocker", clearableBy: "bureau", employeeRef: ref, title: `No bank details for ${ref} (${name})`, detail: "The employee cannot be paid by BACS. Bank details must be verified by the bureau before they are used." });
       else {
@@ -109,7 +111,7 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
         else if (emp.bankUnverified) issues.push({ code: "BANK_UNVERIFIED", severity: "blocker", clearableBy: "bureau", employeeRef: ref,
           title: `Confirm bank details for ${name}`, detail: "Supplied through the portal, not yet confirmed with the employee. Call them on a number you already hold before paying (stops payment-diversion fraud)." });
       }
-      if (!emp.dateOfBirth) issues.push({ code: "MISSING_DOB", severity: "warning", clearableBy: "client", employeeRef: ref, title: `No date of birth for ${ref} (${name})`, detail: "Needed to check the correct minimum wage band and for pension assessment." });
+      if (!emp.dateOfBirth) issues.push({ code: "MISSING_DOB", severity: required.includes("dateOfBirth") ? "warning" : "info", clearableBy: "client", employeeRef: ref, title: `No date of birth for ${ref} (${name})`, detail: "Needed to check the correct minimum wage band and for pension assessment." });
       if (emp.leaveDate && emp.leaveDate < ctx.periodStart) issues.push({ code: "LEAVER_PAID", severity: "warning", clearableBy: "client", employeeRef: ref, rowNumbers: rows, title: `${ref} (${name}) left on ${emp.leaveDate}`, detail: "This employee has a leaving date before this pay period but has pay in this file." });
     }
 

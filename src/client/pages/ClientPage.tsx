@@ -7,7 +7,7 @@ import { Messages } from "../components/Messages";
 import { MappingEditor } from "../components/MappingEditor";
 import { AddStarter } from "../components/AddStarter";
 import { EditEmployee } from "../components/EditEmployee";
-import { cutoffAt, missedRun, missingEmployeeInfo } from "../../engine/employeeInfo";
+import { cutoffAt, missedRun, missingEmployeeInfo, requiredDetails, type InfoField } from "../../engine/employeeInfo";
 import { dayLong, dueShort } from "../components/journey";
 import { EmployeeImport } from "../components/EmployeeImport";
 
@@ -37,7 +37,7 @@ export function ClientPage() {
       </div>
       <Tabs value={t} onChange={(k) => nav(`/clients/${id}/${k}`)} tabs={tabs} />
       {t === "runs" && <Runs clientId={client.id} staff={!!staff} />}
-      {t === "employees" && <Employees clientId={client.id} staff={!!staff} savedMap={client.config?.starterColumns} onConfigChanged={load} />}
+      {t === "employees" && <Employees clientId={client.id} staff={!!staff} savedMap={client.config?.starterColumns} required={requiredDetails(client.config)} onConfigChanged={load} />}
       {t === "mapping" && staff && <MappingEditor client={client} onSaved={load} />}
       {t === "messages" && <Messages clientId={client.id} />}
       {t === "invoices" && <Invoices clientId={client.id} staff={!!staff} />}
@@ -77,7 +77,7 @@ function Runs({ clientId, staff }: { clientId: string; staff: boolean }) {
   );
 }
 
-function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: string; staff: boolean; savedMap?: Record<string, string>; onConfigChanged: () => void }) {
+function Employees({ clientId, staff, savedMap, required, onConfigChanged }: { clientId: string; staff: boolean; savedMap?: Record<string, string>; required: InfoField[]; onConfigChanged: () => void }) {
   const [rows, setRows] = useState<any[]>([]);
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState(false);
@@ -90,7 +90,7 @@ function Employees({ clientId, staff, savedMap, onConfigChanged }: { clientId: s
   const missed = missedRun(runs);
   const today = new Date().toISOString().slice(0, 10);
   const nextPayroll = (r: any) => r.details?.afterCutoffOf && r.details.afterCutoffOf >= today;
-  const needs = (r: any) => missingEmployeeInfo(r).filter((m) => !m.optional);
+  const needs = (r: any) => missingEmployeeInfo(r, today, required).filter((m) => !m.optional);
   const short: Record<string, string> = { dateOfBirth: "date of birth", gender: "gender", address: "address", startDate: "start date", starterStatement: "starter statement", bank: "bank", niNumber: "NI" };
   const incomplete = rows.filter((r) => needs(r).length);
   const list = rows.filter((r) => `${r.employeeRef} ${r.forename} ${r.surname}`.toLowerCase().includes(q.toLowerCase()) && (!onlyMissing || needs(r).length));

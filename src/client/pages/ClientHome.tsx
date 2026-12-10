@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { api, date, gbp } from "../api";
 import { useSession } from "../session";
 import { waitingOnClient } from "../../engine/answers";
-import { cutoffAt, missingEmployeeInfo } from "../../engine/employeeInfo";
+import { cutoffAt, missingEmployeeInfo, requiredDetails } from "../../engine/employeeInfo";
 import { bureau } from "../brand";
 import { Deadline, Tracker, clientStep, dayLong, dayShort, dm, dueShort, periodName, periodWord, timeLeft } from "../components/journey";
 
@@ -36,7 +36,7 @@ export function ClientHome() {
   const last = runs.find((r) => r.status === "completed");
   const hour = new Date().getHours();
   const step = current ? clientStep(current) : 4;
-  const needDetails = people.filter((p) => missingEmployeeInfo(p).some((m) => !m.optional));
+  const needDetails = people.filter((p) => missingEmployeeInfo(p, undefined, requiredDetails(client?.config)).some((m) => !m.optional));
   const toSort = detail ? detail.issues.filter(waitingOnClient).length : null;
 
   const hero = (() => {

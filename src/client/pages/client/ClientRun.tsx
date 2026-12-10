@@ -207,6 +207,10 @@ function Fig({ label, value, hint }: { label: string; value: React.ReactNode; hi
 
 // ---------------------------------------------------------------- Sort flagged items
 
+const MISSING_KINDS = [
+  { code: "MISSING_DOB", what: "date of birth", why: "We use it to check the right minimum wage rate and for pension assessment, and HMRC needs it." },
+  { code: "MISSING_NI", what: "NI number", why: "HMRC needs it if they have one. They can still be paid without it." },
+];
 type Group = "must" | "details" | "confirm";
 function groupOf(i: any): Group {
   if (i.severity === "blocker" && !answersFor(i.code, i.clearableBy).some((a) => a.form)) return "must";
@@ -231,6 +235,15 @@ function SortItems({ d, reload, onResend }: { d: any; reload: () => Promise<void
   const ours = issues.filter((i: any) => i.status === "open" && i.severity !== "info" && !relevant.includes(i));
   const small = issues.filter((i: any) => i.severity === "info");
   const people = run.totals?.employees ?? 0;
+  // Missing employee details come as one card per kind ("135 people have no date of birth"), not one per person.
+  const missingGroups = MISSING_KINDS.map((k) => ({ ...k, items: relevant.filter((i: any) => i.code === k.code) })).filter((g) => g.items.length);
+  const singles = relevant.filter((i: any) => !MISSING_KINDS.some((k) => k.code === i.code));
+  const missingOpen = missingGroups.flatMap((g) => g.items).filter(waitingOnClient);
+  const things = singles.length + missingGroups.length;
+  const acceptMissing = async (codes: string[]) => {
+    setBusy(true); setErr("");
+    try { await api(`/runs/${run.id}/accept-missing`, { json: { codes } }); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
 
   const send = async () => {
     setBusy(true); setErr("");
@@ -241,7 +254,7 @@ function SortItems({ d, reload, onResend }: { d: any; reload: () => Promise<void
     <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
       <div className="space-y-4">
         <div>
-          <h1 className="text-[26px] font-bold tracking-tight">{relevant.length ? `${relevant.length} thing${relevant.length > 1 ? "s" : ""} to sort before we run your payroll` : "Nothing to sort: your payroll checked out"}</h1>
+          <h1 className="text-[26px] font-bold tracking-tight">{relevant.length ? `${things} thing${things > 1 ? "s" : ""} to sort before we run your payroll` : "Nothing to sort: your payroll checked out"}</h1>
           <p className="mt-1 text-slate-600">Everything else checked out: {people} people, hours, holiday and minimum wage.</p>
         </div>
         {relevant.length > 0 && (
@@ -250,12 +263,39 @@ function SortItems({ d, reload, onResend }: { d: any; reload: () => Promise<void
             <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${(done / relevant.length) * 100}%` }} /></div>
           </div>
         )}
-        {relevant.map((i: any) => <ItemCard key={i.id} issue={i} run={run} reload={reload} onResend={onResend} />)}
+        {missingOpen.length > 0 && missingGroups.length > 1 && (
+          <div className="card flex flex-wrap items-center justify-between gap-3 p-5 text-sm">
+            <span className="text-slate-600">Don't have these details yet? Accept them as they are for this payroll. They stay on People for you to fill in later.</span>
+            <button className="btn-ghost" disabled={busy} onClick={() => acceptMissing(missingGroups.map((g) => g.code))}>Accept all missing details</button>
+          </div>
+        )}
+        {missingGroups.map((g) => {
+          const open = g.items.filter(waitingOnClient);
+          const names = g.items.map((i: any) => /\(([^)]+)\)/.exec(i.title)?.[1] ?? i.employeeRef);
+          return (
+            <div key={g.code} className="card p-6">
+              <span className={`pill ${open.length ? "bg-brand-50 text-brand-700" : "bg-emerald-50 text-emerald-700"}`}>{open.length ? "Missing details" : "Accepted for this payroll"}</span>
+              <div className="mt-2 font-semibold">{g.items.length === 1 ? `1 person has no ${g.what}` : `${g.items.length} people have no ${g.what}`}</div>
+              <p className="mt-1 text-sm text-slate-600">{g.why}</p>
+              <details className="mt-2 text-sm"><summary className="cursor-pointer text-slate-500">Show who</summary><p className="mt-1 text-slate-600">{names.join(", ")}</p></details>
+              {open.length > 0 ? (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Link className="btn-primary" to={`/clients/${run.clientId}/employees`}>Add them on People</Link>
+                  <button className="btn-ghost" disabled={busy} onClick={() => acceptMissing([g.code])}>Accept {open.length === 1 ? "it" : `all ${open.length}`} as {open.length === 1 ? "it is" : "they are"} for this payroll</button>
+                </div>
+              ) : <p className="mt-2 text-sm text-emerald-700">Accepted for this payroll. Fill them in on People when you have them.</p>}
+            </div>
+          );
+        })}
+        {singles.map((i: any) => <ItemCard key={i.id} issue={i} run={run} reload={reload} onResend={onResend} />)}
 
         {ours.length > 0 && (
           <div className="card p-5">
             <div className="font-semibold">Your payroll team is handling {ours.length === 1 ? "one thing" : `${ours.length} things`}</div>
-            <ul className="mt-2 space-y-1 text-sm text-slate-600">{ours.map((i: any) => <li key={i.id}>{i.title}: {["MISSING_BANK", "BAD_BANK_FORMAT", "BANK_UNVERIFIED"].includes(i.code) ? "we'll do this with the employee directly." : "nothing for you to do."}</li>)}</ul>
+            <ul className="mt-2 space-y-1 text-sm text-slate-600">
+              {ours.filter((i: any) => i.code !== "MISSING_BANK").map((i: any) => <li key={i.id}>{i.title}: {["BAD_BANK_FORMAT", "BANK_UNVERIFIED"].includes(i.code) ? "we'll do this with the employee directly." : "nothing for you to do."}</li>)}
+              {(() => { const nb = ours.filter((i: any) => i.code === "MISSING_BANK"); return nb.length > 0 && <li>No bank details for {nb.length === 1 ? (/\(([^)]+)\)/.exec(nb[0].title)?.[1] ?? nb[0].employeeRef) : `${nb.length} people`}: we'll get them from the employee{nb.length === 1 ? "" : "s"} directly, or add them on People if you have them.</li>; })()}
+            </ul>
           </div>
         )}
         {small.length > 0 && (

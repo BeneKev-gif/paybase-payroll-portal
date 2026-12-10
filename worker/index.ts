@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { drizzle } from "drizzle-orm/d1";
-import { and, asc, desc, eq, getTableColumns, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as schema from "./db/schema";
 import { clients, users, employees, payRuns, issues, messages, documents, invoices, auditLog, type RunStatus } from "./db/schema";
@@ -217,6 +217,27 @@ app.post("/api/issues/:id/answer", async (c) => {
   }).where(eq(issues.id, iss.id));
   await audit(c, `Answered: ${iss.title}`, { clientId: run.clientId, payRunId: run.id }, { answer: body.answer });
   return c.json({ ok: true, closed: closes });
+});
+
+/**
+ * Missing employee details (no date of birth, no NI number) accepted as they are for this payroll, all at once.
+ * The gaps stay on People (and with staff) to be filled in; only the payroll stops waiting for them.
+ */
+const MISSING_DETAIL_CODES = ["MISSING_DOB", "MISSING_NI"];
+app.post("/api/runs/:id/accept-missing", async (c) => {
+  const { codes } = z.object({ codes: z.array(z.enum(MISSING_DETAIL_CODES as [string, ...string[]])).min(1) }).parse(await c.req.json());
+  const run = await loadRun(c, c.req.param("id")!);
+  if (!run) return c.json({ error: "Not found" }, 404);
+  if (!["client_fixing", "bureau_review"].includes(run.status)) return c.json({ error: "This payroll is already being processed. Message us to change it." }, 409);
+  const db = c.get("db");
+  const open = (await currentIssues(c, run)).filter((i: any) => codes.includes(i.code) && i.status === "open" && i.clearableBy === "client" && i.severity !== "blocker");
+  const u = c.get("user");
+  const answer = "Accepted as it is for this payroll: details to follow on People";
+  for (let k = 0; k < open.length; k += 90)
+    await db.update(issues).set({ clientAnswer: answer, clientAnswerBy: u.name, clientAnswerAt: new Date(), status: "accepted", resolution: answer, resolvedBy: `${u.name} (${u.role})`, resolvedAt: new Date() })
+      .where(inArray(issues.id, open.slice(k, k + 90).map((i: any) => i.id)));
+  await audit(c, `${open.length} missing details accepted as they are for this payroll`, { clientId: run.clientId, payRunId: run.id }, { codes, count: open.length });
+  return c.json({ ok: true, accepted: open.length });
 });
 
 app.post("/api/issues/:id/unanswer", async (c) => {

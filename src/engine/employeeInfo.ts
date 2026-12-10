@@ -9,6 +9,13 @@ export interface EmployeeLike {
 export type InfoField = "dateOfBirth" | "niNumber" | "gender" | "address" | "startDate" | "starterStatement" | "bank";
 export interface MissingInfo { field: InfoField; label: string; why: string; optional?: boolean }
 
+/**
+ * Details we ask for before someone is paid. Anything else is optional (shown, never chased). A per-client setting
+ * (config.requiredDetails) overrides this once the payroll team's own list is agreed.
+ */
+export const DEFAULT_REQUIRED_DETAILS: InfoField[] = ["dateOfBirth", "gender", "address", "startDate", "bank"];
+export const requiredDetails = (config?: { requiredDetails?: string[] } | null): InfoField[] => (config?.requiredDetails as InfoField[] | undefined) ?? DEFAULT_REQUIRED_DETAILS;
+
 /** 6 April of the tax year that `on` falls in. */
 export function taxYearStart(on: string): string {
   const [y, m, d] = on.split("-").map(Number);
@@ -16,7 +23,11 @@ export function taxYearStart(on: string): string {
   return `${year}-04-06`;
 }
 
-export function missingEmployeeInfo(e: EmployeeLike, today = new Date().toISOString().slice(0, 10)): MissingInfo[] {
+export function missingEmployeeInfo(e: EmployeeLike, today = new Date().toISOString().slice(0, 10), required: InfoField[] = DEFAULT_REQUIRED_DETAILS): MissingInfo[] {
+  return listMissing(e, today).map((m) => ({ ...m, optional: !required.includes(m.field) }));
+}
+
+function listMissing(e: EmployeeLike, today: string): MissingInfo[] {
   if (e.leaveDate && e.leaveDate < today) return [];
   const d = e.details ?? {};
   const out: MissingInfo[] = [];
@@ -27,9 +38,9 @@ export function missingEmployeeInfo(e: EmployeeLike, today = new Date().toISOStr
   // A starter statement only matters for someone who joined this tax year.
   // Not strictly needed to pay them: without it HMRC's default code (0T, non-cumulative) applies until HMRC sends one.
   if (e.startDate && e.startDate >= taxYearStart(today) && !d.starterStatement)
-    out.push({ field: "starterStatement", label: "Starter statement (A, B or C)", why: "It sets their tax code. Without it they pay emergency tax until HMRC sends a code.", optional: true });
+    out.push({ field: "starterStatement", label: "Starter statement (A, B or C)", why: "It sets their tax code. Without it they pay emergency tax until HMRC sends a code." });
   if (!e.sortCode || !e.accountNumber) out.push({ field: "bank", label: "Bank details", why: "We can't pay them without them." });
-  if (!e.niNumber) out.push({ field: "niNumber", label: "NI number", why: "Add it if they have one. They can still be paid without it.", optional: true });
+  if (!e.niNumber) out.push({ field: "niNumber", label: "NI number", why: "Add it if they have one. They can still be paid without it." });
   return out;
 }
 

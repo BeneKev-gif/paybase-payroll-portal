@@ -69,6 +69,8 @@ export interface ClientConfig {
   starterColumns?: Record<string, string>;
   /** Same, for the extra starter details in the client's payroll (hours) file, when new people are added from it. */
   payrollFileStarterColumns?: Record<string, string>;
+  /** Details asked for before someone is paid (date of birth, gender, address, start date, bank, NI number, starter statement). Default in employeeInfo. */
+  requiredDetails?: string[];
   clientName: string;
   payFrequency: "weekly" | "fortnightly" | "four-weekly" | "monthly";
   mapping: ColumnMapping;
