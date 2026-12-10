@@ -782,11 +782,12 @@ app.get("/api/runs/:id/sage.csv", requireStaff, async (c) => {
   const check = sageTotal(sage), expected = totals(run.lines).gross;
   // Pennies of rounding (at most 1p per line in the file) go through with a note; more than that is a real gap.
   const diff = round2(check - expected);
-  const note = diff === 0 ? "" : `The Sage file comes to £${check.toFixed(2)}, ${Math.abs(diff * 100).toFixed(0)}p ${diff > 0 ? "more" : "less"} than the approved gross of £${expected.toFixed(2)}. That's rounding: Sage works out each payment line to the penny. Sage's own reports are what the client signs off.`;
-  if (Math.abs(diff) > Math.max(0.01, sage.length * 0.01)) return c.json({ error: `The Sage file comes to ${check.toFixed(2)} but the approved gross is ${expected.toFixed(2)}, usually because some pay has no Sage payment code for its site. Check the payment codes in this client's settings.` }, 409);
+  const note = diff === 0 ? "" : `The Sage file comes to £${check.toFixed(2)}, ${Math.abs(diff * 100).toFixed(0)}p ${diff > 0 ? "more" : "less"} than the approved gross of £${expected.toFixed(2)}. ${Math.abs(diff) > Math.max(0.01, sage.length * 0.01) ? " Downloaded anyway with a recorded reason." : " That's rounding: Sage works out each payment line to the penny. Sage's own reports are what the client signs off."}`;
+  const reason = (c.req.query("reason") ?? "").trim();
+  if (Math.abs(diff) > Math.max(0.01, sage.length * 0.01) && reason.length < 5) return c.json({ needsReason: true, error: `The Sage file comes to ${check.toFixed(2)} but the approved gross is ${expected.toFixed(2)}, usually because some pay has no Sage payment code for its site. Check the payment codes in this client's settings.` }, 409);
   if (run.status === "approved_for_processing") await setStatus(c, run, "processing");
   await c.get("db").update(payRuns).set({ sageFileAt: new Date() }).where(eq(payRuns.id, run.id));
-  await audit(c, note ? `Sage import file downloaded (rounding difference ${diff.toFixed(2)})` : "Sage import file downloaded", { clientId: run.clientId, payRunId: run.id }, { lines: sage.length, total: check, approvedGross: expected, ...(note ? { note } : {}) });
+  await audit(c, note ? `Sage import file downloaded (difference ${diff.toFixed(2)}${reason ? `, reason: ${reason}` : ""})` : "Sage import file downloaded", { clientId: run.clientId, payRunId: run.id }, { lines: sage.length, total: check, approvedGross: expected, ...(note ? { note } : {}) });
   const name = `${cl.name}_${run.label}_SAGE_IMPORT.csv`.toUpperCase().replace(/[^A-Z0-9._-]+/g, "_");
   return new Response(sageCsv(sage, { poundSign: cl.config.sageRateWithPoundSign }), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"`, ...(note ? { "X-Sage-Note": encodeURIComponent(note) } : {}) } });
 });

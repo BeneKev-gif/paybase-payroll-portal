@@ -229,12 +229,15 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
 
   const [dlErr, setDlErr] = useState("");
   const [dlNote, setDlNote] = useState("");
+  const [force2, setForce2] = useState(false);
   const [matching, setMatching] = useState(false);
   // Fetch first so a problem shows here in plain words, not as a raw error page.
-  const download = async () => {
+  const [needsReason, setNeedsReason] = useState(false);
+  const download = async (reason?: string) => {
     setDlErr("");
-    const r = await fetch(`/api/runs/${run.id}/sage.csv`);
-    if (!r.ok) { setDlErr(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "The Sage file couldn't be made."); return; }
+    const r = await fetch(`/api/runs/${run.id}/sage.csv${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`);
+    if (!r.ok) { const j = (await r.json().catch(() => ({}))) as { error?: string; needsReason?: boolean }; setDlErr(j.error ?? "The Sage file couldn't be made."); setNeedsReason(!!j.needsReason); return; }
+    setNeedsReason(false);
     const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "SAGE_IMPORT.csv";
     const note = r.headers.get("X-Sage-Note"); setDlNote(note ? decodeURIComponent(note) : "");
     const url = URL.createObjectURL(await r.blob());
@@ -293,10 +296,12 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
         <h2 className="font-semibold">Download the Sage import</h2>
         <p className="mt-1 text-sm text-slate-600">{run.totals ? `${run.totals.employees} people, ` : ""}{gbp(run.totals?.gross)}. Plain numbers, ready for Sage 50.</p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button className="btn-primary" disabled={busy} onClick={download}>Download file</button>
+          <button className="btn-primary" disabled={busy} onClick={() => download()}>Download file</button>
           {run.sageFileAt && <span className="text-sm text-emerald-700">Downloaded {dateTime(run.sageFileAt)}</span>}
         </div>
         {dlErr && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{dlErr}</p>}
+        {needsReason && <button className="mt-2 text-sm font-semibold text-brand-600 underline" onClick={() => setForce2(true)}>Download anyway, with a reason</button>}
+        {force2 && <ReasonModal title="Download the Sage file anyway" help="The file doesn't add up to the approved gross by more than rounding. Record why it's right to go ahead. This goes in the audit trail." cta="Download" onClose={() => setForce2(false)} onSubmit={async (reason) => { await download(reason); }} />}
         {dlNote && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{dlNote}</p>}
         {run.status === "approved_for_processing" && run.sourceFileKey && <button className="mt-3 text-sm font-semibold text-brand-600 underline" onClick={() => setMatching(true)}>Something missing? Open the client's file and match columns again</button>}
         {matching && <RereadFile run={run} client={client} docs={d.documents} onClose={() => setMatching(false)} onDone={reload} />}
