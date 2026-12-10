@@ -118,6 +118,16 @@ jobs:
           n=$(npx wrangler d1 execute paybase-db --remote --json --command "select count(*) as n from users where email in ('staff@example.com','client@example.com')" | jq -r '.[0].results[0].n')
           echo "::notice title=Demo logins::$n of 2 demo logins are in the live database"
 
+      - name: Repair names saved twice (one-column full names)
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          npx wrangler d1 execute paybase-db --remote --json --command "select id, forename from employees where forename = surname and instr(forename, ' ') > 0" > /tmp/doubled.json
+          npx tsx scripts/fix-names.ts < /tmp/doubled.json > /tmp/fix.sql
+          if [ -s /tmp/fix.sql ]; then
+            scripts/ci-run.sh "Repair names" npx wrangler d1 execute paybase-db --remote --file /tmp/fix.sql
+            echo "::notice title=Names repaired::$(wc -l < /tmp/fix.sql) names split into first and last"
+          fi
+
       - name: Build and deploy
         if: steps.check.outputs.ok == 'true'
         run: scripts/ci-run.sh "Build" npx vite build && scripts/ci-run.sh "Deploy" npx wrangler deploy

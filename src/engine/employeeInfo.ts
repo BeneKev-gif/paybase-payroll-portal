@@ -25,8 +25,9 @@ export function missingEmployeeInfo(e: EmployeeLike, today = new Date().toISOStr
   if (!d.address || !d.postcode) out.push({ field: "address", label: "Home address", why: e.niNumber ? "HMRC needs it on the first payroll submission." : "Without an NI number, HMRC finds them from their address." });
   if (!e.startDate) out.push({ field: "startDate", label: "Start date", why: "So we pay them from the right day and tell HMRC when they joined." });
   // A starter statement only matters for someone who joined this tax year.
+  // Not strictly needed to pay them: without it HMRC's default code (0T, non-cumulative) applies until HMRC sends one.
   if (e.startDate && e.startDate >= taxYearStart(today) && !d.starterStatement)
-    out.push({ field: "starterStatement", label: "Starter statement (A, B or C)", why: "It sets their tax code. Without it they pay emergency tax." });
+    out.push({ field: "starterStatement", label: "Starter statement (A, B or C)", why: "It sets their tax code. Without it they pay emergency tax until HMRC sends a code.", optional: true });
   if (!e.sortCode || !e.accountNumber) out.push({ field: "bank", label: "Bank details", why: "We can't pay them without them." });
   if (!e.niNumber) out.push({ field: "niNumber", label: "NI number", why: "Add it if they have one. They can still be paid without it.", optional: true });
   return out;

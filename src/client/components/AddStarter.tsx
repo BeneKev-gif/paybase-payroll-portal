@@ -107,12 +107,24 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
     setBusy(true); setErr("");
     api(`/clients/${clientId}/starter-columns`, { json: { columns: savedColumns(headers, sheet.map), kind: "payrollFile" } }).catch(() => {});
     try {
-      const people = sheetRows.map((r) => { const c = r.s.checklist; return { ...r.s.values, startDate: r.s.values.startDate || null, dateOfBirth: r.s.values.dateOfBirth || null,
-        checklist: { gender: c.gender, address: c.address, postcode: c.postcode, country: c.country, statement: c.statement, studentLoanExempt: c.studentLoanExempt, loanPlans: c.loanPlans, declarationDate: c.declarationDate, fromPdf: false } }; });
-      const res = await api<{ added: number; notes: string[]; late: { payDate: string } | null }>(`/clients/${clientId}/employees/starters`, { json: { people } });
+      const res = await sendAll(sheetRows.map((r) => ({ v: r.s.values, c: r.s.checklist })));
       setBulk(res); setSheet(null); onDone();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
+  const sendAll = (list: { v: Values; c?: StarterChecklist }[]) => api<{ added: number; notes: string[]; late: { payDate: string } | null }>(`/clients/${clientId}/employees/starters`, { json: { people: list.map(({ v, c }) => ({
+    ...v, startDate: v.startDate || null, dateOfBirth: v.dateOfBirth || null,
+    checklist: c ? { gender: c.gender, address: c.address, postcode: c.postcode, country: c.country, statement: c.statement, studentLoanExempt: c.studentLoanExempt, loanPlans: c.loanPlans, declarationDate: c.declarationDate, fromPdf: false } : undefined })) } });
+  /** Part-way through checking a spreadsheet: confirm this one and everyone left exactly as the file has them. */
+  const confirmRest = async () => {
+    setBusy(true); setErr("");
+    try {
+      const rest = items.map((x, i) => ({ x, i })).filter(({ x }) => x.state === "todo" && x.row);
+      const prior = items.filter((x) => x.state === "added").length;
+      const res = await sendAll(rest.map(({ x, i }) => ({ v: i === at ? v : x.v ?? blank, c: x.c })));
+      setBulk({ ...res, added: res.added + prior }); onDone();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const restCount = items.filter((x) => x.state === "todo" && x.row).length;
 
   const next = (list: Item[]) => {
     const n = list.findIndex((x, i) => i > at && x.state === "todo" && x.c);
@@ -150,6 +162,7 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
       {cur && <p className="text-xs text-slate-500">Check the details against the {cur.row ? "spreadsheet row" : "checklist"} on the left, then confirm. Anything missing can be added later from People.</p>}
       {err && <p className="text-sm text-rose-600">{err}</p>}
       <div className="flex justify-end gap-2">
+        {cur?.row && restCount > 1 && <button type="button" className="btn-ghost" disabled={busy} onClick={confirmRest}>Confirm {cur.state === "todo" ? "this and " : ""}the other {cur.state === "todo" ? restCount - 1 : restCount} as in the file</button>}
         {cur && readable.length > 1 ? <button type="button" className="btn-ghost" onClick={() => mark("skipped")}>Skip this one</button> : <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>}
         <button className="btn-primary" disabled={busy}>{cur && items.filter((x) => x.state === "todo" && x.c).length > 1 ? "Confirm and go to next" : cur ? "Confirm and add" : "Add starter"}</button>
       </div>
@@ -175,7 +188,7 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
       {bulk ? (
         <div className="space-y-3 text-sm">
           <p className="font-semibold">{bulk.added} {bulk.added === 1 ? "person" : "people"} added.</p>
-          <p className="text-slate-600">Anything still missing for them (date of birth, NI number, address, bank details) is listed on People, where you can fill it in now or later. {bureau(true)} check{BUREAU_NAME ? "s" : ""} every new starter before they're paid.</p>
+          <p className="text-slate-600">People shows what's still needed before each person can be paid: date of birth, gender, home address, start date and bank details, if the file didn't have them. NI number and starter statement are optional. {bureau(true)} check{BUREAU_NAME ? "s" : ""} every new starter before they're paid.</p>
           {bulk.late && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sky-900">The cut-off for this payroll has passed, so they'll be paid from your next payroll.</p>}
           {bulk.notes.length > 0 && <div className="rounded-lg bg-amber-50 p-3 text-amber-900"><p className="font-semibold">Please check:</p><ul className="mt-1 max-h-40 list-disc overflow-y-auto pl-5">{bulk.notes.map((n, i) => <li key={i}>{n}</li>)}</ul></div>}
           <div className="flex justify-end"><button className="btn-primary" onClick={onClose}>Done</button></div>
@@ -223,11 +236,11 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onCl
             ))}
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-slate-600">{fromFile && sheetRows.length < wanted.size ? `${sheetRows.length} of ${wanted.size} new people found with these columns. ` : `${sheetRows.length} ${fromFile ? "new " : ""}${sheetRows.length === 1 ? "person" : "people"} found. `}{fromFile && sheetRows.length > 1 ? "Add them all now, or check each one first." : "You'll check each one next."}</span>
+            <span className="text-sm text-slate-600">{fromFile && sheetRows.length < wanted.size ? `${sheetRows.length} of ${wanted.size} new people found with these columns. ` : `${sheetRows.length} ${fromFile ? "new " : ""}${sheetRows.length === 1 ? "person" : "people"} found. `}{fromFile && sheetRows.length > 1 ? "Confirm them all as the file has them, or check each one first." : "You'll check each one next."}</span>
             <div className="flex flex-wrap gap-2"><button className="btn-ghost" onClick={() => (fromFile ? onClose() : setSheet(null))}>{fromFile ? "Cancel" : "Back"}</button>
               {fromFile && sheetRows.length > 1 && sheet.map.employeeRef !== undefined && <button className="btn-ghost" disabled={busy} onClick={useSheet}>Check each one first</button>}
               {fromFile && sheetRows.length > 1 && sheet.map.employeeRef !== undefined
-                ? <button className="btn-primary" disabled={busy} onClick={addAll}>{busy ? "Adding…" : `Add all ${sheetRows.length} now`}</button>
+                ? <button className="btn-primary" disabled={busy} onClick={addAll}>{busy ? "Adding…" : `Confirm all ${sheetRows.length} as in the file`}</button>
                 : <button className="btn-primary" disabled={!sheetRows.length || sheet.map.employeeRef === undefined} onClick={useSheet}>{sheet.map.employeeRef === undefined ? "Match the employee number column" : `Check ${sheetRows.length} starter${sheetRows.length === 1 ? "" : "s"}`}</button>}
             </div>
           </div>

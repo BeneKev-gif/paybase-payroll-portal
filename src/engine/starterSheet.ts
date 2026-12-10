@@ -18,7 +18,7 @@ export const STARTER_COLUMNS: { key: StarterColumn; label: string; syn: string[]
   { key: "fullName", label: "Full name (if no separate first and last name)", syn: ["name", "fullname", "employeename", "candidate", "candidatename", "workername", "staffname", "employee"] },
   { key: "dateOfBirth", label: "Date of birth", syn: ["dateofbirth", "dob", "birthdate"] },
   { key: "niNumber", label: "NI number", syn: ["ninumber", "nino", "ni", "nationalinsurancenumber", "nationalinsurance", "nino"] },
-  { key: "startDate", label: "Start date", syn: ["startdate", "employmentstartdate", "datestarted", "workstartdate", "datejoined"] },
+  { key: "startDate", label: "Start date", syn: ["startdate", "starterdate", "employmentstartdate", "datestarted", "workstartdate", "datejoined", "joiningdate"] },
   { key: "gender", label: "Gender", syn: ["gender", "sex"] },
   { key: "address1", label: "Address line 1", syn: ["address", "address1", "addressline1", "homeaddress", "street"] },
   { key: "address2", label: "Address line 2", syn: ["address2", "addressline2"] },

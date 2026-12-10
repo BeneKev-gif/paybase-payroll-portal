@@ -37,7 +37,7 @@ export function suggestColumns(headers: string[]): Partial<Record<InputField, st
     fullName: ["name", "fullname", "candidate", "candidatename", "workername", "staffname", "employee"],
     site: ["site", "location", "venue", "branch", "store"],
     comment: ["comments", "comment", "notes", "note"],
-    basicHours: ["basichours", "hours", "hrs", "hoursworked", "normalhours"],
+    basicHours: ["basichours", "hours", "hrs", "hoursworked", "normalhours", "totalhours"],
     basicRate: ["basichourlyrate", "hourlyrate", "rate", "basicrate", "payrate"],
     overtimeHours: ["overtimehours", "othours", "overtime"],
     overtimeRate: ["overtimerate", "otrate"],
