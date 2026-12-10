@@ -16,6 +16,14 @@ on:
         description: "Load made-up demo data (Demo Bistro). Never loads real client data."
         type: boolean
         default: true
+      clear_all_data:
+        description: "Empty the test site: delete every employee, payroll, file and message (logins and Demo Bistro stay)"
+        type: boolean
+        default: false
+      restore_demo_people:
+        description: "Put the six made-up demo people back"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,12 +88,30 @@ jobs:
         env: { CI: "true" }
         run: scripts/ci-run.sh "Database tables" npx wrangler d1 migrations apply paybase-db --remote
 
+      - name: Clear all test data
+        if: ${{ steps.check.outputs.ok == 'true' && inputs.clear_all_data }}
+        env:
+          STAFF_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+          CLIENT_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+        run: |
+          # Delete every stored file first (uploads, starter checklists, Sage reports, bank files), then the records.
+          npx wrangler d1 execute paybase-db --remote --json --command "select storage_key from documents" | jq -r '.[0].results[].storage_key' > /tmp/keys
+          n=0; failed=0
+          while IFS= read -r key; do
+            [ -n "$key" ] || continue
+            if npx wrangler r2 object delete "paybase-files/$key" --remote --jurisdiction eu > /dev/null 2>&1; then n=$((n+1)); else failed=$((failed+1)); fi
+          done < /tmp/keys
+          echo "::notice title=Files deleted::$n stored files deleted, $failed could not be deleted"
+          CLEAR_ALL=1 npx tsx scripts/seed.ts > /tmp/clear.sql
+          scripts/ci-run.sh "Clear all data" npx wrangler d1 execute paybase-db --remote --file /tmp/clear.sql
+
       - name: Made-up demo data
         # On a push there are no inputs (and null == false in Actions expressions), so seed explicitly then too.
         if: ${{ steps.check.outputs.ok == 'true' && (github.event_name == 'push' || inputs.seed_demo_data) }}
         env:
           STAFF_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
           CLIENT_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+          RESTORE_DEMO_PEOPLE: ${{ inputs.restore_demo_people && '1' || '' }}
         run: |
           npx tsx scripts/seed.ts > /tmp/seed.sql
           scripts/ci-run.sh "Demo data" npx wrangler d1 execute paybase-db --remote --file /tmp/seed.sql

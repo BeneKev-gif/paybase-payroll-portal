@@ -1,5 +1,5 @@
 import { parseNumber } from "./money";
-import type { ColumnMapping, InputField, Issue, PayLine } from "./types";
+import { INPUT_FIELDS, type ColumnMapping, type InputField, type Issue, type PayLine } from "./types";
 
 export type Cell = string | number | boolean | Date | null | undefined;
 export type Sheet = Cell[][];
@@ -66,19 +66,26 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
   if (headerRow < 0) {
     return { lines: [], headerRow, issues: [{
       code: "HEADER_NOT_FOUND", severity: "blocker", clearableBy: "bureau",
-      title: "Could not find the column headings",
-      detail: "None of the saved column names were found. The client's report layout may have changed; update the mapping.",
+      title: "This file isn't in the usual layout",
+      detail: "None of the usual column headings are in this file. Open the file and match its columns.",
     }] };
   }
   const header = sheet[headerRow].map(normHeader);
   const colIndex: Partial<Record<InputField, number>> = {};
+  const missing: [InputField, string][] = [];
   for (const [field, name] of Object.entries(mapping.columns) as [InputField, string][]) {
     if (!name) continue;
     const idx = header.indexOf(normHeader(name));
-    if (idx < 0) {
-      issues.push({ code: "MAPPED_COLUMN_MISSING", severity: field === "employeeRef" ? "blocker" : "warning", clearableBy: "bureau",
-        title: `Column "${name}" is missing`, detail: `The mapping expects "${name}" for ${field}, but this file does not have it.` });
-    } else colIndex[field] = idx;
+    if (idx < 0) missing.push([field, name]);
+    else colIndex[field] = idx;
+  }
+  // One item for the whole layout change, in plain words, rather than one per column.
+  if (missing.length) {
+    const label = (f: InputField) => INPUT_FIELDS.find((x) => x.key === f)?.label ?? f;
+    const noRef = missing.some(([f]) => f === "employeeRef");
+    issues.push({ code: "MAPPED_COLUMN_MISSING", severity: noRef ? "blocker" : "warning", clearableBy: "bureau",
+      title: noRef ? "This file isn't in the usual layout" : `${missing.length === 1 ? "A usual column isn't" : `${missing.length} usual columns aren't`} in this file`,
+      detail: `Not found: ${missing.map(([f, n]) => `${label(f).replace(/ \(.*\)$/, "")} ("${n}")`).join(", ")}. If the layout has changed, open the file and match its columns.` });
   }
   const get = (row: Cell[], f: InputField) => (colIndex[f] === undefined ? undefined : row[colIndex[f]!]);
   const num = (row: Cell[], f: InputField, rowNumber: number) => {

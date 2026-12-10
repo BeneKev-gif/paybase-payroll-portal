@@ -611,6 +611,8 @@ app.post("/api/runs/:id/upload", async (c) => {
   const emps = (await db.select().from(employees).where(eq(employees.clientId, run.clientId))).map(toEngineEmployee);
 
   const mapped = applyMapping(sheet, cl.config.mapping);
+  // A file nothing can be read from would only reach staff as a payroll of £0: ask for the columns to be matched instead.
+  if (!mapped.lines.length) return c.json({ error: "We couldn't read any pay lines from this file. Match its columns (which column is the employee number, hours and so on) and try again." }, 400);
   const found = [...mapped.issues, ...runChecks(mapped.lines, { config: cl.config, employees: emps, periodStart: run.periodStart, periodEnd: run.periodEnd, clientStatedGross: statedGross })];
   const version = run.version + 1;
 
@@ -625,6 +627,9 @@ app.post("/api/runs/:id/upload", async (c) => {
   const previous = await db.select().from(issues).where(and(eq(issues.payRunId, run.id), eq(issues.version, run.version)));
   const key = (i: { code: string; employeeRef?: string | null; title: string }) => `${i.code}|${i.employeeRef ?? ""}|${i.title}`;
   const decided = new Map(previous.filter((p) => p.status !== "open" || p.clientAnswer).map((p) => [key(p), p]));
+  // Staff re-reading a file the client already sent keeps it with staff, unless the new read needs the client.
+  const nextStatus = c.get("user").role === "staff" && run.status === "bureau_review"
+    && !found.some((i) => { const p = decided.get(key(i)); return waitingOnClient({ ...i, status: p?.status ?? "open", clientAnswer: p?.clientAnswer ?? null }); }) ? "bureau_review" : "client_fixing";
   if (found.length) await insertMany(db, issues, found.map((i) => {
     const prev = decided.get(key(i));
     return { payRunId: run.id, version, code: i.code, severity: i.severity, clearableBy: i.clearableBy, employeeRef: i.employeeRef ?? null, rowNumbers: i.rowNumbers ?? null, title: i.title, detail: i.detail,
@@ -633,7 +638,7 @@ app.post("/api/runs/:id/upload", async (c) => {
   }));
 
   await db.update(payRuns).set({ version, lines: mapped.lines, totals: totals(mapped.lines, statedGross), clientStatedGross: statedGross?.toFixed(2) ?? null,
-    sourceFileName: file?.name ?? run.sourceFileName, sourceFileKey: sourceFileKey ?? run.sourceFileKey, status: "client_fixing", updatedAt: new Date() }).where(eq(payRuns.id, run.id));
+    sourceFileName: file?.name ?? run.sourceFileName, sourceFileKey: sourceFileKey ?? run.sourceFileKey, status: nextStatus, updatedAt: new Date() }).where(eq(payRuns.id, run.id));
   await audit(c, `Test run on uploaded data (version ${version})`, { clientId: run.clientId, payRunId: run.id }, { lines: mapped.lines.length, blockers: found.filter((i) => i.severity === "blocker").length, warnings: found.filter((i) => i.severity === "warning").length });
   return c.json({ version, lines: mapped.lines.length, issues: found.length });
 });

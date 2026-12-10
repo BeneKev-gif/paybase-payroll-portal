@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api, dateTime, gbp } from "../../api";
 import { ReasonModal, Tabs } from "../../components/ui";
 import { StarterSignOff } from "../../components/StarterSignOff";
+import { RereadFile } from "../../components/RereadFile";
 import { Checklist, Documents, IssuesList, LinesTable, ReconciliationTable } from "../../components/runParts";
 import { Messages } from "../../components/Messages";
 import { readWorkbook } from "../../components/sheet";
@@ -11,6 +12,7 @@ import { ReportFormatError, mergePaymentSummaryPart2, parsePaymentSummaryPart1 }
 import { waitingOnClient } from "../../../engine/answers";
 
 const STARTER_CODES = ["NOT_IN_MASTER", "BANK_UNVERIFIED"];
+const LAYOUT_CODES = ["MAPPED_COLUMN_MISSING", "HEADER_NOT_FOUND"];
 
 const STAGES = ["Client data checked", "Must-fixes signed off", "Process in Sage", "Client approves", "Pay and close"];
 const HEADINGS = ["With the client", "Sign off and approve", "Process in Sage", "Waiting for client approval", "Pay and close"];
@@ -61,7 +63,7 @@ export function StaffRun({ d, reload }: { d: any; reload: () => Promise<void> })
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="space-y-4">
-          {stage === 0 && <ClientStage d={d} />}
+          {stage === 0 && <ClientStage d={d} reload={reload} />}
           {stage === 1 && <SignOffStage d={d} reload={reload} act={act} />}
           {stage === 2 && <SageStage d={d} reload={reload} act={act} />}
           {stage === 3 && (
@@ -132,15 +134,18 @@ export function StaffRun({ d, reload }: { d: any; reload: () => Promise<void> })
   );
 }
 
-function ClientStage({ d }: { d: any }) {
+function ClientStage({ d, reload }: { d: any; reload: () => Promise<void> }) {
   const { run, client, issues } = d;
+  const [matching, setMatching] = useState(false);
   const relevant = issues.filter((i: any) => i.severity !== "info" && (waitingOnClient(i) || i.clientAnswer || (i.clearableBy === "client" && i.status !== "open")));
   const left = relevant.filter(waitingOnClient).length;
   return (
     <div className="card p-6">
       <h2 className="font-semibold">{run.status === "awaiting_data" ? `Waiting for ${client.name}'s hours` : `${client.name} is sorting flagged items: ${relevant.length - left} of ${relevant.length} done`}</h2>
       <p className="mt-1 text-sm text-slate-600">Hours due {dueShort(run.dataDueAt)} ({timeLeft(run.dataDueAt)}). Nothing for you to do unless they get stuck.</p>
-      <div className="mt-4 flex gap-2"><Link to={`/clients/${client.id}/messages`} className="btn-ghost">Message {client.name}</Link></div>
+      <div className="mt-4 flex flex-wrap gap-2"><Link to={`/clients/${client.id}/messages`} className="btn-ghost">Message {client.name}</Link>
+        {run.sourceFileKey && <button className="btn-ghost" onClick={() => setMatching(true)}>Open their file and match columns</button>}</div>
+      {matching && <RereadFile run={run} client={client} docs={d.documents} onClose={() => setMatching(false)} onDone={reload} />}
     </div>
   );
 }
@@ -148,6 +153,7 @@ function ClientStage({ d }: { d: any }) {
 function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>; act: (p: string, b?: unknown) => Promise<void> }) {
   const { issues } = d;
   const [modal, setModal] = useState<any>(null);
+  const [matching, setMatching] = useState(false);
   const open = issues.filter((i: any) => i.status === "open" && i.severity !== "info");
   const answered = issues.filter((i: any) => i.clientAnswer);
   return (
@@ -162,7 +168,10 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
                 <div className="min-w-0"><div className="font-semibold">{i.title}</div><p className="mt-0.5 text-sm text-slate-600">{i.detail}</p>
                   {i.clientAnswer && <p className="mt-2 text-sm text-brand-700">Client: {i.clientAnswer} ({i.clientAnswerBy})</p>}
                 </div>
-                <button className="btn-primary" onClick={() => setModal(i)}>Sign off</button>
+                <div className="flex shrink-0 gap-2">
+                  {LAYOUT_CODES.includes(i.code) && <button className="btn-primary" onClick={() => setMatching(true)}>Match columns</button>}
+                  {!(LAYOUT_CODES.includes(i.code) && i.severity === "blocker") && <button className={LAYOUT_CODES.includes(i.code) ? "btn-ghost" : "btn-primary"} onClick={() => setModal(i)}>Sign off</button>}
+                </div>
               </div>
             </div>
           ))}
@@ -170,6 +179,7 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
         <div className="mt-5 flex flex-wrap gap-2">
           <button className="btn-go btn-lg" disabled={open.length > 0} onClick={() => act("approve")}>Approve for Sage</button>
           <button className="btn-ghost" onClick={() => act("return-to-client")}>Send back to client</button>
+          {d.run.sourceFileKey && <button className="btn-ghost" onClick={() => setMatching(true)}>Open the client's file and match columns</button>}
         </div>
       </div>
       {answered.length > 0 && (
@@ -177,6 +187,7 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
           <ul className="mt-2 space-y-1 text-slate-600">{answered.map((i: any) => <li key={i.id}><span className="text-ink">{i.title}:</span> {i.clientAnswer}, {i.clientAnswerBy}</li>)}</ul>
         </details>
       )}
+      {matching && <RereadFile run={d.run} client={d.client} docs={d.documents} onClose={() => setMatching(false)} onDone={reload} />}
       {modal && STARTER_CODES.includes(modal.code) && <StarterSignOff issue={modal} queue={issues.filter((i: any) => i.status === "open" && STARTER_CODES.includes(i.code))} onClose={() => setModal(null)} onDone={reload} />}
       {modal && !STARTER_CODES.includes(modal.code) && <ReasonModal title="Bureau sign-off" help={["BANK_UNVERIFIED", "NOT_IN_MASTER"].includes(modal.code) ? `"${modal.title}". Call the employee on a number you already hold and confirm the sort code and account number. Signing off records you as the person who verified them.` : `"${modal.title}". Record why it is safe to proceed. This is the bureau's compliance record.`} cta="Sign off" onClose={() => setModal(null)} onSubmit={async (reason) => { await api(`/issues/${modal.id}/resolve`, { json: { action: "signoff", reason } }); await reload(); }} />}
     </>
