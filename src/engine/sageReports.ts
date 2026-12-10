@@ -6,7 +6,7 @@
  * moving in a later Sage version does not silently break them. A missing column is reported, not guessed.
  */
 import type { Employee, PayLine } from "./types";
-import { lineGross } from "./checks";
+import { payAmounts } from "./checks";
 import { normHeader } from "./mapping";
 import { parseNumber, round2 } from "./money";
 import { parseBankFile, type BankFile, type BankPayment } from "./bank";
@@ -260,11 +260,8 @@ const nameKey = (s: string) => s.toLowerCase().replace(/^(mr|mrs|ms|miss|dr)\.?\
 export function reconcile(input: { approvedLines: PayLine[]; summary: PaymentSummaryRow[]; bank?: BankFile | null; employees?: Employee[]; tolerance?: number }): Reconciliation {
   const tol = input.tolerance ?? 0.005;
   const approved = new Map<string, { gross: number; name: string }>();
-  for (const l of input.approvedLines) {
-    const a = approved.get(l.employeeRef) ?? { gross: 0, name: `${l.forename} ${l.surname}`.trim() };
-    a.gross = round2(a.gross + lineGross(l));
-    approved.set(l.employeeRef, a);
-  }
+  for (const l of input.approvedLines) if (!approved.has(l.employeeRef)) approved.set(l.employeeRef, { gross: 0, name: `${l.forename} ${l.surname}`.trim() });
+  for (const p of payAmounts(input.approvedLines)) { const a = approved.get(p.employeeRef)!; a.gross = round2(a.gross + p.amount); }
   const summary = new Map(input.summary.map((s) => [s.employeeRef, s]));
   const emp = new Map((input.employees ?? []).map((e) => [e.employeeRef, e]));
   const refs = [...new Set([...approved.keys(), ...summary.keys()])].sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));

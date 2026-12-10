@@ -19,13 +19,39 @@ export function lineGross(l: PayLine) {
   return round2(round2(l.basicHours * l.basicRate) + round2(l.overtimeHours * l.overtimeRate) + round2(l.holidayHours * l.holidayRate) + (l.holidayPay ?? 0) + l.tronc + l.tips + l.bonus + l.ssp);
 }
 
+/**
+ * What Sage will pay, element by element, using the same rule as the Sage import file: hours rounded to 2dp and
+ * added up per person, site, element and rate, then times the rate, rounded to the penny once; amounts in pence.
+ * Used for the approved gross, the per-person tie-out and the import file, so all three always agree.
+ */
+export function payAmounts(lines: PayLine[]): { employeeRef: string; element: string; amount: number }[] {
+  const g = new Map<string, { employeeRef: string; element: string; hours: number; rate: number; amount: number }>();
+  const add = (l: PayLine, element: string, hours: number, rawRate: number, amount: number) => {
+    const rate = round2(rawRate);
+    if (!(hours && rate) && !amount) return;
+    const k = `${l.employeeRef}|${l.site}|${element}|${hours ? rate : "amount"}`;
+    const x = g.get(k) ?? { employeeRef: l.employeeRef, element, hours: 0, rate, amount: 0 };
+    x.hours = round2(x.hours + round2(hours)); x.amount = round2(x.amount + round2(amount));
+    g.set(k, x);
+  };
+  for (const l of lines) {
+    add(l, "basicHours", l.basicHours, l.basicRate, 0);
+    add(l, "overtimeHours", l.overtimeHours, l.overtimeRate, 0);
+    add(l, "holidayHours", l.holidayHours, l.holidayRate, 0);
+    add(l, "holidayPay", 0, 0, l.holidayPay ?? 0);
+    add(l, "tronc", 0, 0, l.tronc); add(l, "tips", 0, 0, l.tips); add(l, "bonus", 0, 0, l.bonus); add(l, "ssp", 0, 0, l.ssp);
+  }
+  return [...g.values()].map((x) => ({ employeeRef: x.employeeRef, element: x.element, amount: x.hours ? round2(x.hours * x.rate) : x.amount }));
+}
+
 export function totals(lines: PayLine[], clientStatedGross: number | null = null): RunTotals {
-  const sum = (f: (l: PayLine) => number) => round2(lines.reduce((a, l) => a + round2(f(l)), 0));
-  const basicPay = sum((l) => l.basicHours * l.basicRate + l.overtimeHours * l.overtimeRate);
-  const holidayPay = sum((l) => l.holidayHours * l.holidayRate + (l.holidayPay ?? 0));
-  const tronc = sum((l) => l.tronc);
-  const tips = sum((l) => l.tips);
-  const other = sum((l) => l.bonus + l.ssp);
+  const amounts = payAmounts(lines);
+  const sum = (els: string[]) => round2(amounts.filter((a) => els.includes(a.element)).reduce((t, a) => t + a.amount, 0));
+  const basicPay = sum(["basicHours", "overtimeHours"]);
+  const holidayPay = sum(["holidayHours", "holidayPay"]);
+  const tronc = sum(["tronc"]);
+  const tips = sum(["tips"]);
+  const other = sum(["bonus", "ssp"]);
   return {
     employees: new Set(lines.map((l) => l.employeeRef)).size,
     lines: lines.length,

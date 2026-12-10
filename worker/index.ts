@@ -660,7 +660,8 @@ app.get("/api/runs/:id/lines", async (c) => {
 app.post("/api/runs/:id/upload", async (c) => {
   const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
-  if (!["awaiting_data", "client_fixing", "bureau_review"].includes(run.status)) return c.json({ error: "This payroll is already being processed. Message the bureau to make a change." }, 409);
+  const staffBeforeSage = c.get("user").role === "staff" && run.status === "approved_for_processing"; // staff may still re-read before Sage
+  if (!["awaiting_data", "client_fixing", "bureau_review"].includes(run.status) && !staffBeforeSage) return c.json({ error: "This payroll is already being processed. Message the bureau to make a change." }, 409);
   const form = await c.req.formData();
   const file = form.get("file") as File | null;
   const sheet = JSON.parse(String(form.get("sheet"))) as Sheet;
@@ -687,7 +688,7 @@ app.post("/api/runs/:id/upload", async (c) => {
   const key = (i: { code: string; employeeRef?: string | null; title: string }) => `${i.code}|${i.employeeRef ?? ""}|${i.title}`;
   const decided = new Map(previous.filter((p) => p.status !== "open" || p.clientAnswer).map((p) => [key(p), p]));
   // Staff re-reading a file the client already sent keeps it with staff, unless the new read needs the client.
-  const nextStatus = c.get("user").role === "staff" && run.status === "bureau_review"
+  const nextStatus = c.get("user").role === "staff" && ["bureau_review", "approved_for_processing"].includes(run.status)
     && !found.some((i) => { const p = decided.get(key(i)); return waitingOnClient({ ...i, status: p?.status ?? "open", clientAnswer: p?.clientAnswer ?? null }); }) ? "bureau_review" : "client_fixing";
   if (found.length) await insertMany(db, issues, found.map((i) => {
     const prev = decided.get(key(i));
@@ -779,12 +780,15 @@ app.get("/api/runs/:id/sage.csv", requireStaff, async (c) => {
   const [cl] = await c.get("db").select().from(clients).where(eq(clients.id, run.clientId));
   const sage = buildSageLines(run.lines, cl.config);
   const check = sageTotal(sage), expected = totals(run.lines).gross;
-  if (check !== expected) return c.json({ error: `Sage file total ${check} does not reconcile to approved gross ${expected}` }, 500);
+  // Pennies of rounding (at most 1p per line in the file) go through with a note; more than that is a real gap.
+  const diff = round2(check - expected);
+  const note = diff === 0 ? "" : `The Sage file comes to £${check.toFixed(2)}, ${Math.abs(diff * 100).toFixed(0)}p ${diff > 0 ? "more" : "less"} than the approved gross of £${expected.toFixed(2)}. That's rounding: Sage works out each payment line to the penny. Sage's own reports are what the client signs off.`;
+  if (Math.abs(diff) > Math.max(0.01, sage.length * 0.01)) return c.json({ error: `The Sage file comes to ${check.toFixed(2)} but the approved gross is ${expected.toFixed(2)}, usually because some pay has no Sage payment code for its site. Check the payment codes in this client's settings.` }, 409);
   if (run.status === "approved_for_processing") await setStatus(c, run, "processing");
   await c.get("db").update(payRuns).set({ sageFileAt: new Date() }).where(eq(payRuns.id, run.id));
-  await audit(c, "Sage import file downloaded", { clientId: run.clientId, payRunId: run.id }, { lines: sage.length, total: check });
+  await audit(c, note ? `Sage import file downloaded (rounding difference ${diff.toFixed(2)})` : "Sage import file downloaded", { clientId: run.clientId, payRunId: run.id }, { lines: sage.length, total: check, approvedGross: expected, ...(note ? { note } : {}) });
   const name = `${cl.name}_${run.label}_SAGE_IMPORT.csv`.toUpperCase().replace(/[^A-Z0-9._-]+/g, "_");
-  return new Response(sageCsv(sage, { poundSign: cl.config.sageRateWithPoundSign }), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` } });
+  return new Response(sageCsv(sage, { poundSign: cl.config.sageRateWithPoundSign }), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"`, ...(note ? { "X-Sage-Note": encodeURIComponent(note) } : {}) } });
 });
 
 /** Re-runs the employee-by-employee tie-out from what is stored: approved lines, Sage summary, latest bank file. */

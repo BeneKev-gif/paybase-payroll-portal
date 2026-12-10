@@ -34,7 +34,13 @@ export function RereadFile({ run, client, docs, onClose, onDone }: { run: any; c
         const hs = (d[guessHeaderRow(d)] ?? []).map((x: unknown) => String(x ?? "").trim()) as string[];
         // Start from the saved layout, minus any column this file doesn't have; nothing readable means suggest afresh.
         if (!best?.n) setCols({ ...suggestColumns(hs) } as Record<string, string>);
-        else { const have = new Set(hs.map(normHeader)); setCols(Object.fromEntries(Object.entries(mapping.columns as Record<string, string>).filter(([, v]) => v && have.has(normHeader(v))))); }
+        else {
+          const have = new Set(hs.map(normHeader));
+          const keep = Object.fromEntries(Object.entries(mapping.columns as Record<string, string>).filter(([, v]) => v && have.has(normHeader(v))));
+          const hp = suggestColumns(hs).holidayPay; // a holiday pay amount column the saved layout predates
+          if (hp && !keep.holidayPay && !Object.values(keep).includes(hp)) keep.holidayPay = hp;
+          setCols(keep);
+        }
         setFile(f); setWb(w); setIdx(i);
       } catch { setErr("We couldn't open the client's file."); }
     })();

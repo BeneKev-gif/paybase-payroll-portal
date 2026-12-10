@@ -227,6 +227,20 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
   const rec = run.reconciliation;
   const bad = rec ? rec.rows.filter((r: any) => r.statuses[0] !== "ok").length + rec.unmatchedBankPayments.length : 0;
 
+  const [dlErr, setDlErr] = useState("");
+  const [dlNote, setDlNote] = useState("");
+  const [matching, setMatching] = useState(false);
+  // Fetch first so a problem shows here in plain words, not as a raw error page.
+  const download = async () => {
+    setDlErr("");
+    const r = await fetch(`/api/runs/${run.id}/sage.csv`);
+    if (!r.ok) { setDlErr(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "The Sage file couldn't be made."); return; }
+    const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "SAGE_IMPORT.csv";
+    const note = r.headers.get("X-Sage-Note"); setDlNote(note ? decodeURIComponent(note) : "");
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+    await reload();
+  };
   const drop = async (files: File[]) => {
     setBusy(true); setMsg([]);
     const notes: string[] = [];
@@ -279,9 +293,13 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
         <h2 className="font-semibold">Download the Sage import</h2>
         <p className="mt-1 text-sm text-slate-600">{run.totals ? `${run.totals.employees} people, ` : ""}{gbp(run.totals?.gross)}. Plain numbers, ready for Sage 50.</p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <a className="btn-primary" href={`/api/runs/${run.id}/sage.csv`} onClick={() => setTimeout(reload, 900)}>Download file</a>
+          <button className="btn-primary" disabled={busy} onClick={download}>Download file</button>
           {run.sageFileAt && <span className="text-sm text-emerald-700">Downloaded {dateTime(run.sageFileAt)}</span>}
         </div>
+        {dlErr && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{dlErr}</p>}
+        {dlNote && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{dlNote}</p>}
+        {run.status === "approved_for_processing" && run.sourceFileKey && <button className="mt-3 text-sm font-semibold text-brand-600 underline" onClick={() => setMatching(true)}>Something missing? Open the client's file and match columns again</button>}
+        {matching && <RereadFile run={run} client={client} docs={d.documents} onClose={() => setMatching(false)} onDone={reload} />}
       </div>
       <div className="card p-6">
         <div className="eyebrow">b.</div>

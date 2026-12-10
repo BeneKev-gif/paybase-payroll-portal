@@ -26,8 +26,18 @@ export function buildSageLines(lines: PayLine[], config: ClientConfig): SageLine
     push("bonus", 1, l.bonus);
     push("ssp", 1, l.ssp);
   }
+  // One line per person, code and rate: files with a row per shift would otherwise send Sage many lines for one payment.
+  const merged = new Map<string, SageLine>();
+  for (const x of out) {
+    const amount = !["basicHours", "overtimeHours", "holidayHours"].includes(x.element);
+    const k = `${x.employeeRef}|${x.site}|${x.paymentRef}|${amount ? "amount" : x.rate}`;
+    const m = merged.get(k);
+    if (!m) merged.set(k, { ...x });
+    else if (amount) m.rate = round2(m.rate + x.rate); // amounts: 1.00 x total
+    else m.hours = round2(m.hours + x.hours);
+  }
   const num = (r: string) => (/^\d+$/.test(r) ? Number(r) : NaN);
-  return out.sort((a, b) => (num(a.employeeRef) - num(b.employeeRef)) || a.employeeRef.localeCompare(b.employeeRef) || a.paymentRef - b.paymentRef);
+  return [...merged.values()].sort((a, b) => (num(a.employeeRef) - num(b.employeeRef)) || a.employeeRef.localeCompare(b.employeeRef) || a.paymentRef - b.paymentRef);
 }
 
 export function sageTotal(lines: SageLine[]) {
