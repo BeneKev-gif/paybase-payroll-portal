@@ -9,17 +9,11 @@
     "run_worker_first": ["/api/*"],
     "binding": "ASSETS"
   },
-  // Postgres hosted in London (Neon or Supabase, AWS eu-west-2), reached through Hyperdrive.
-  // Replace the id after: npx wrangler hyperdrive create paybase-db --connection-string="postgres://..."
-  "hyperdrive": [
-    {
-      "binding": "HYPERDRIVE",
-      "id": "REPLACE_WITH_HYPERDRIVE_ID",
-      "localConnectionString": "postgres://paybase:paybase@localhost:5432/paybase"
-    }
+  // Cloudflare D1 (SQLite), created in the EU jurisdiction: npx wrangler d1 create paybase-db --jurisdiction eu
+  // The deploy workflow fills in database_id. Locally, wrangler keeps a dev copy under .wrangler/.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "paybase-db", "database_id": "REPLACE_WITH_D1_ID", "migrations_dir": "migrations" }
   ],
-  // Run the Worker next to the database (multiple queries per request).
-  "placement": { "region": "aws:eu-west-2" },
   // EU-jurisdiction bucket: npx wrangler r2 bucket create paybase-files --jurisdiction eu
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "paybase-files", "jurisdiction": "eu" }

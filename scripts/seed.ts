@@ -1,48 +1,48 @@
 /**
- * Seeds a local or staging database with demo users and a synthetic client.
- * Usage: DATABASE_URL=postgres://... STAFF_PASSWORD=... CLIENT_PASSWORD=... npm run seed
- * Never seeds real client data.
+ * Writes SQL that seeds the made-up "Demo Bistro" client and two demo logins. Never real client data.
+ * Usage: STAFF_PASSWORD=... CLIENT_PASSWORD=... npx tsx scripts/seed.ts > seed.sql
+ *        npx wrangler d1 execute paybase-db --remote --file seed.sql   (or --local for the dev database)
+ * Safe to run again: existing rows are kept, demo login names and passwords are refreshed.
  */
-import { Client } from "pg";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { eq } from "drizzle-orm";
 import { webcrypto } from "node:crypto";
-import * as schema from "../worker/db/schema";
-import { clients, users, employees, payRuns } from "../worker/db/schema";
 import { hashPassword } from "../worker/auth";
 import { BEAST_PRESET } from "../src/engine";
 
 if (!globalThis.crypto) (globalThis as unknown as { crypto: Crypto }).crypto = webcrypto as unknown as Crypto;
 
-const url = process.env.DATABASE_URL ?? "postgres://paybase:paybase@localhost:5432/paybase";
 const staffPw = process.env.STAFF_PASSWORD ?? "demo-staff-password";
 const clientPw = process.env.CLIENT_PASSWORD ?? "demo-client-password";
+const q = (v: unknown) => (v === null || v === undefined ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
+const now = Date.now();
+const out: string[] = [];
 
-const pg = new Client({ connectionString: url });
-await pg.connect();
-const db = drizzle(pg, { schema });
-
-const [existing] = await db.select().from(clients).where(eq(clients.name, "Demo Bistro"));
-const client = existing ?? (await db.insert(clients).values({ name: "Demo Bistro", config: { ...BEAST_PRESET, clientName: "Demo Bistro" } }).returning())[0];
+const CLIENT_ID = "00000000-0000-4000-8000-00000000d3b0";
+out.push(`INSERT INTO clients (id, name, config, created_at) VALUES (${q(CLIENT_ID)}, 'Demo Bistro', ${q(JSON.stringify({ ...BEAST_PRESET, clientName: "Demo Bistro" }))}, ${now}) ON CONFLICT(id) DO NOTHING;`);
 
 for (const u of [
-  { email: "staff@example.com", name: "Jordan (Ark Benefits demo)", role: "staff" as const, clientId: null, pw: staffPw },
-  { email: "client@example.com", name: "Sam (Demo Bistro)", role: "client" as const, clientId: client.id, pw: clientPw },
+  { id: "00000000-0000-4000-8000-0000000057a1", email: "staff@example.com", name: "Jordan (Ark Benefits demo)", role: "staff", clientId: null, pw: staffPw },
+  { id: "00000000-0000-4000-8000-00000000c11e", email: "client@example.com", name: "Sam (Demo Bistro)", role: "client", clientId: CLIENT_ID, pw: clientPw },
 ]) {
-  const [found] = await db.select().from(users).where(eq(users.email, u.email));
-  if (found) await db.update(users).set({ name: u.name }).where(eq(users.id, found.id));
-  else await db.insert(users).values({ email: u.email, name: u.name, role: u.role, clientId: u.clientId, passwordHash: await hashPassword(u.pw) });
+  const hash = await hashPassword(u.pw);
+  out.push(`INSERT INTO users (id, email, name, role, client_id, password_hash, created_at) VALUES (${q(u.id)}, ${q(u.email)}, ${q(u.name)}, ${q(u.role)}, ${q(u.clientId)}, ${q(hash)}, ${now})
+  ON CONFLICT(email) DO UPDATE SET name = excluded.name, password_hash = excluded.password_hash;`);
 }
 
 const names = [["Alex", "Morgan"], ["Sam", "Taylor"], ["Jo", "Patel"], ["Chris", "Evans"], ["Priya", "Shah"], ["Tom", "Hughes"]];
 for (const [i, [f, s]] of names.entries()) {
-  const ref = String(101 + i);
-  const [e] = await db.select().from(employees).where(eq(employees.employeeRef, ref));
-  if (!e) await db.insert(employees).values({ clientId: client.id, employeeRef: ref, forename: f, surname: s, dateOfBirth: i === 4 ? null : `199${i}-0${i + 1}-15`,
-    niNumber: i === 2 ? null : `AB12345${i}C`, sortCode: "200000", accountNumber: `5555000${i}`, holidayBalanceHours: 20 });
+  out.push(`INSERT INTO employees (id, client_id, employee_ref, forename, surname, date_of_birth, ni_number, sort_code, account_number, bank_verified_by, is_apprentice, holiday_balance_hours, updated_at)
+  VALUES (${q(`00000000-0000-4000-8000-0000000e0${101 + i}`)}, ${q(CLIENT_ID)}, ${q(String(101 + i))}, ${q(f)}, ${q(s)}, ${q(i === 4 ? null : `199${i}-0${i + 1}-15`)}, ${q(i === 2 ? null : `AB12345${i}C`)}, '200000', ${q(`5555000${i}`)}, 'Demo data', 0, 20, ${now})
+  ON CONFLICT(client_id, employee_ref) DO NOTHING;`);
 }
-const runs = await db.select().from(payRuns).where(eq(payRuns.clientId, client.id));
-if (!runs.length) await db.insert(payRuns).values({ clientId: client.id, label: "Week 1 demo", periodStart: "2027-01-04", periodEnd: "2027-01-17", payDate: "2027-01-22" });
 
-console.log("Seeded. Staff: staff@example.com, client: client@example.com");
-await pg.end();
+// One open fortnightly payroll, paid on the second Friday from today.
+const pay = new Date(); pay.setUTCHours(0, 0, 0, 0);
+pay.setUTCDate(pay.getUTCDate() + ((5 - pay.getUTCDay() + 7) % 7) + 7);
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const minus = (days: number, hh = 0) => { const d = new Date(pay); d.setUTCDate(d.getUTCDate() - days); d.setUTCHours(hh); return d; };
+const label = `Fortnight ${minus(18).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} to ${minus(5).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+out.push(`INSERT INTO pay_runs (id, client_id, label, period_start, period_end, pay_date, data_due_at, approve_by, status, version, bank_file_matches_net, checklist_manual, created_at, updated_at)
+  SELECT '00000000-0000-4000-8000-0000000a0001', ${q(CLIENT_ID)}, ${q(label)}, ${q(iso(minus(18)))}, ${q(iso(minus(5)))}, ${q(iso(pay))}, ${minus(4, 12).getTime()}, ${minus(1, 15).getTime()}, 'awaiting_data', 0, 0, '{}', ${now}, ${now}
+  WHERE NOT EXISTS (SELECT 1 FROM pay_runs WHERE client_id = ${q(CLIENT_ID)});`);
+
+console.log(out.join("\n"));

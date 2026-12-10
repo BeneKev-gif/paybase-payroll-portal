@@ -1,8 +1,7 @@
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
-import { Client } from "pg";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { and, asc, desc, eq, max } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { and, asc, desc, eq, getTableColumns, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as schema from "./db/schema";
 import { clients, users, employees, payRuns, issues, messages, documents, invoices, auditLog, type RunStatus } from "./db/schema";
@@ -17,16 +16,32 @@ import {
 const app = new Hono<AppEnv>();
 app.use("*", secureHeaders());
 
-// One database connection per request through Hyperdrive (pooled by Cloudflare).
-app.use("/api/*", async (c, next) => {
-  const client = new Client({ connectionString: c.env.HYPERDRIVE.connectionString });
-  await client.connect();
-  c.set("db", drizzle(client, { schema }));
-  try { await next(); } finally { c.executionCtx.waitUntil(client.end()); }
-});
+// D1 (SQLite, EU jurisdiction): no connection to open or close.
+app.use("/api/*", async (c, next) => { c.set("db", drizzle(c.env.DB, { schema })); await next(); });
 
 const audit = (c: { get: (k: "db" | "user") => any }, action: string, ids: { clientId?: string | null; payRunId?: string | null }, detail?: unknown) =>
   c.get("db").insert(auditLog).values({ actor: `${c.get("user").name} (${c.get("user").role})`, action, clientId: ids.clientId ?? null, payRunId: ids.payRunId ?? null, detail: detail ?? null });
+
+/**
+ * D1 allows at most 100 bound values per statement and a limited number of statements per request
+ * (50 on the free Workers plan), so many-row writes go in as few multi-row statements as possible.
+ */
+const perStatement = (table: any) => Math.max(1, Math.floor(100 / Object.keys(getTableColumns(table)).length));
+async function insertMany(db: any, table: any, rows: any[]) {
+  const n = perStatement(table);
+  for (let i = 0; i < rows.length; i += n) await db.insert(table).values(rows.slice(i, i + n));
+}
+type EmployeeRow = typeof employees.$inferInsert;
+/** Writes whole employee rows (merged in memory beforehand): one statement per few employees instead of one per field change. */
+async function upsertEmployees(db: any, rows: EmployeeRow[]) {
+  const cols = getTableColumns(employees);
+  const set = Object.fromEntries(Object.entries(cols).filter(([k]) => k !== "id").map(([k, col]) => [k, sql.raw(`excluded."${(col as { name: string }).name}"`)]));
+  const n = perStatement(employees);
+  for (let i = 0; i < rows.length; i += n) {
+    const chunk = rows.slice(i, i + n).map((r) => ({ ...r, id: r.id ?? crypto.randomUUID() }));
+    await db.insert(employees).values(chunk).onConflictDoUpdate({ target: employees.id, set });
+  }
+}
 
 // ---------- Auth ----------
 app.post("/api/login", async (c) => {
@@ -121,6 +136,9 @@ app.post("/api/clients/:id/employees/import", requireStaff, async (c) => {
   const rows = z.array(employeeInput).parse(await c.req.json());
   const db = c.get("db");
   let created = 0, updated = 0;
+  const existingRows = await db.select().from(employees).where(eq(employees.clientId, clientId));
+  const byRef = new Map(existingRows.map((e) => [e.employeeRef, e]));
+  const out: EmployeeRow[] = [];
   for (const r of rows) {
     // Only fields present in the upload are written, so a file without bank columns never clears stored bank details.
     const values = {
@@ -129,10 +147,11 @@ app.post("/api/clients/:id/employees/import", requireStaff, async (c) => {
       ...(r.sortCode !== undefined && { sortCode: r.sortCode?.replace(/\D/g, "") || null, bankVerifiedBy: r.sortCode ? c.get("user").name : null }),
       ...(r.accountNumber !== undefined && { accountNumber: r.accountNumber?.replace(/\D/g, "") || null }),
     };
-    const [existing] = await db.select({ id: employees.id }).from(employees).where(and(eq(employees.clientId, clientId), eq(employees.employeeRef, r.employeeRef)));
-    if (existing) { await db.update(employees).set(values).where(eq(employees.id, existing.id)); updated++; }
-    else { await db.insert(employees).values(values); created++; }
+    const existing = byRef.get(r.employeeRef);
+    out.push(existing ? { ...existing, ...values } : values);
+    if (existing) updated++; else created++;
   }
+  await upsertEmployees(db, out);
   await audit(c, "Employees imported", { clientId }, { created, updated });
   return c.json({ created, updated });
 });
@@ -151,13 +170,16 @@ app.post("/api/clients/:id/employees/import-sage", requireStaff, async (c) => {
   const rows = z.array(sageEmployeeInput).max(5000).parse(await c.req.json());
   const db = c.get("db");
   let created = 0, updated = 0;
+  const byRef = new Map((await db.select().from(employees).where(eq(employees.clientId, clientId))).map((e) => [e.employeeRef, e]));
+  const out: EmployeeRow[] = [];
   for (const r of rows) {
-    const [existing] = await db.select().from(employees).where(and(eq(employees.clientId, clientId), eq(employees.employeeRef, r.employeeRef)));
+    const existing = byRef.get(r.employeeRef);
     const sageDetails = Object.fromEntries(Object.entries({ niCategory: r.niCategory, payFrequency: r.payFrequency, payMethod: r.payMethod }).filter(([, v]) => v)) as Record<string, string>;
     const values = { dateOfBirth: r.dateOfBirth, niNumber: r.niNumber, startDate: r.startDate, updatedAt: new Date() };
-    if (existing) { await db.update(employees).set({ ...values, details: { ...(existing.details ?? {}), ...sageDetails } }).where(eq(employees.id, existing.id)); updated++; }
-    else { await db.insert(employees).values({ ...values, clientId, employeeRef: r.employeeRef, forename: r.forename || "?", surname: r.surname || "?", details: sageDetails }); created++; }
+    if (existing) { out.push({ ...existing, ...values, details: { ...(existing.details ?? {}), ...sageDetails } }); updated++; }
+    else { out.push({ ...values, clientId, employeeRef: r.employeeRef, forename: r.forename || "?", surname: r.surname || "?", details: sageDetails }); created++; }
   }
+  await upsertEmployees(db, out);
   await audit(c, "Employees updated from Sage Employee Details report", { clientId }, { created, updated });
   return c.json({ created, updated });
 });
@@ -403,7 +425,7 @@ app.post("/api/runs/:id/upload", async (c) => {
   const previous = await db.select().from(issues).where(and(eq(issues.payRunId, run.id), eq(issues.version, run.version)));
   const key = (i: { code: string; employeeRef?: string | null; title: string }) => `${i.code}|${i.employeeRef ?? ""}|${i.title}`;
   const decided = new Map(previous.filter((p) => p.status !== "open" || p.clientAnswer).map((p) => [key(p), p]));
-  if (found.length) await db.insert(issues).values(found.map((i) => {
+  if (found.length) await insertMany(db, issues, found.map((i) => {
     const prev = decided.get(key(i));
     return { payRunId: run.id, version, code: i.code, severity: i.severity, clearableBy: i.clearableBy, employeeRef: i.employeeRef ?? null, rowNumbers: i.rowNumbers ?? null, title: i.title, detail: i.detail,
       status: prev?.status ?? "open", resolution: prev?.resolution ?? null, resolvedBy: prev?.resolvedBy ?? null, resolvedAt: prev?.resolvedAt ?? null,
@@ -574,13 +596,16 @@ app.post("/api/runs/:id/complete", requireStaff, async (c) => {
     const byRef = new Map<string, { worked: number; taken: number }>();
     for (const l of run.lines) { const v = byRef.get(l.employeeRef) ?? { worked: 0, taken: 0 }; v.worked += l.basicHours + l.overtimeHours; v.taken += l.holidayHours; byRef.set(l.employeeRef, v); }
     const changes: Record<string, { from: number | null; to: number }> = {};
+    const emps = new Map((await c.get("db").select().from(employees).where(eq(employees.clientId, run.clientId))).map((e) => [e.employeeRef, e]));
+    const out: EmployeeRow[] = [];
     for (const [ref, v] of byRef) {
-      const [e] = await c.get("db").select().from(employees).where(and(eq(employees.clientId, run.clientId), eq(employees.employeeRef, ref)));
+      const e = emps.get(ref);
       if (!e) continue;
       const to = round2((e.holidayBalanceHours ?? 0) + (v.worked * hol.percent) / 100 - v.taken);
       changes[ref] = { from: e.holidayBalanceHours, to };
-      await c.get("db").update(employees).set({ holidayBalanceHours: to, updatedAt: new Date() }).where(eq(employees.id, e.id));
+      out.push({ ...e, holidayBalanceHours: to, updatedAt: new Date() });
     }
+    await upsertEmployees(c.get("db"), out);
     await audit(c, "Holiday balances updated", { clientId: run.clientId, payRunId: run.id }, changes);
   }
   await setStatus(c, run, "completed");

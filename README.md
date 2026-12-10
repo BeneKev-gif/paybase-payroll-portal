@@ -13,7 +13,7 @@ Sage stays the calculation and HMRC submission engine. This portal does not calc
 |---|---|
 | Payroll engine (mapping, checks, Sage import, bank file, checklist) | `src/engine` — pure TypeScript, runs in the browser and on the server |
 | API | `worker/index.ts` — Hono on Cloudflare Workers |
-| Database | PostgreSQL (London) via Cloudflare Hyperdrive, schema in `worker/db/schema.ts`, migrations in `drizzle/` |
+| Database | Cloudflare D1 (SQLite), EU jurisdiction, schema in `worker/db/schema.ts`, migrations in `migrations/` |
 | Files (uploads, bank files, reports) | Cloudflare R2, EU jurisdiction |
 | Front end | React SPA in `src/client`, served as Workers static assets |
 
@@ -29,9 +29,8 @@ Severity: **Must fix** (blocker, only the bureau can sign off), **Check** (clien
 
 ```bash
 npm install
-# Postgres running locally with a paybase database and user (see wrangler.jsonc localConnectionString)
-npm run db:migrate
-npm run seed            # demo users: staff@example.com / client@example.com
+npm run db:migrate      # creates the local D1 copy under .wrangler/
+npm run seed            # made-up Demo Bistro; logins staff@example.com / client@example.com
 npm run dev             # http://localhost:5173
 npm test                # engine tests
 PAYBASE_SAMPLES=/path npm test   # also regression-test against real sample files kept outside the repo
@@ -39,8 +38,8 @@ PAYBASE_SAMPLES=/path npm test   # also regression-test against real sample file
 
 ## Deploy to Cloudflare
 
-1. Create a Postgres database in **London** (Neon or Supabase, AWS eu-west-2). Run `DATABASE_URL=... npm run db:migrate`.
-2. `npx wrangler hyperdrive create paybase-db --connection-string="postgres://..."` and put the id in `wrangler.jsonc`.
+1. `npx wrangler d1 create paybase-db --jurisdiction eu` and put the id in `wrangler.jsonc`.
+2. `npx wrangler d1 migrations apply paybase-db --remote`
 3. `npx wrangler r2 bucket create paybase-files --jurisdiction eu`
 4. `npx wrangler secret put SESSION_SECRET` (a long random string).
 5. `npm run deploy`
@@ -50,12 +49,15 @@ PAYBASE_SAMPLES=/path npm test   # also regression-test against real sample file
 
 - [ ] Multi-factor sign-in for client users, and password reset / invite emails (currently staff create users in the database).
 - [ ] Cloudflare Access in front of staff accounts.
-- [ ] Data protection impact assessment, processor agreements (Cloudflare, database host), retention and deletion rules.
+- [ ] Data protection impact assessment, processor agreements (Cloudflare), retention and deletion rules.
 - [ ] Confirm the Sage payment reference meanings for each client and that Sage accepts plain numbers in the Rate column.
 - [ ] Confirm the holiday pay rate basis per client (basic rate or average pay, and whether tronc counts).
 - [ ] Load opening holiday balances.
 - [ ] Parallel-run two or three pay periods against the current manual process before giving clients logins.
 - [ ] Review the NMW rate table every April (`src/engine/nmw.ts`).
+
+D1 limits worth knowing: 100 values per statement and 50 statements per request on the free Workers plan
+(1,000 on Workers Paid). Bulk writes are batched to fit; move to Workers Paid before a client with hundreds of employees.
 
 ## Never commit client data
 `.gitignore` blocks `.xlsx` and `.csv`. Sample files stay outside the repository.
@@ -63,7 +65,7 @@ PAYBASE_SAMPLES=/path npm test   # also regression-test against real sample file
 ## Deploying from GitHub (no command line)
 
 `.github/workflows/deploy.yml` deploys only when someone opens **Actions > Deploy to Cloudflare > Run workflow**.
-It needs four repository secrets: `CLOUDFLARE_API_TOKEN` (Edit Cloudflare Workers template plus Account > Hyperdrive > Edit),
-`CLOUDFLARE_ACCOUNT_ID`, `DATABASE_URL` (London Postgres) and `DEMO_PASSWORD`. On first run it creates the EU R2 bucket and
-the Hyperdrive config, applies migrations, loads made-up demo data, deploys, and creates `SESSION_SECRET` once.
+It needs three repository secrets: `CLOUDFLARE_API_TOKEN` (Edit Cloudflare Workers template plus Account > D1 > Edit),
+`CLOUDFLARE_ACCOUNT_ID` and `DEMO_PASSWORD`. On first run it creates the EU R2 bucket and
+the EU D1 database, applies migrations, loads made-up demo data, deploys, and creates `SESSION_SECRET` once.
 Until client MFA and invites exist, keep the workers.dev URL behind Cloudflare Access and use made-up data only.

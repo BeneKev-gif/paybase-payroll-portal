@@ -1,9 +1,9 @@
-import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
 import type * as schema from "./db/schema";
 import type { SessionUser } from "./auth";
 
 export interface Env {
-  HYPERDRIVE: Hyperdrive;
+  DB: D1Database;
   FILES: R2Bucket;
   ASSETS: Fetcher;
   SESSION_SECRET: string;
@@ -11,5 +11,5 @@ export interface Env {
 
 export type AppEnv = {
   Bindings: Env;
-  Variables: { user: SessionUser; db: NodePgDatabase<typeof schema> };
+  Variables: { user: SessionUser; db: DrizzleD1Database<typeof schema> };
 };
