@@ -10,8 +10,9 @@ import { BEAST_PRESET } from "../src/engine";
 
 if (!globalThis.crypto) (globalThis as unknown as { crypto: Crypto }).crypto = webcrypto as unknown as Crypto;
 
-const staffPw = process.env.STAFF_PASSWORD ?? "demo-staff-password";
-const clientPw = process.env.CLIENT_PASSWORD ?? "demo-client-password";
+// Trimmed: a space or line break pasted into the GitHub secret by accident would otherwise become part of the password.
+const staffPw = (process.env.STAFF_PASSWORD ?? "demo-staff-password").trim();
+const clientPw = (process.env.CLIENT_PASSWORD ?? "demo-client-password").trim();
 const q = (v: unknown) => (v === null || v === undefined ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
 const now = Date.now();
 const out: string[] = [];

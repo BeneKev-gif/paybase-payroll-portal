@@ -81,13 +81,16 @@ jobs:
         run: scripts/ci-run.sh "Database tables" npx wrangler d1 migrations apply paybase-db --remote
 
       - name: Made-up demo data
-        if: ${{ steps.check.outputs.ok == 'true' && inputs.seed_demo_data != false }}
+        # On a push there are no inputs (and null == false in Actions expressions), so seed explicitly then too.
+        if: ${{ steps.check.outputs.ok == 'true' && (github.event_name == 'push' || inputs.seed_demo_data) }}
         env:
           STAFF_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
           CLIENT_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
         run: |
           npx tsx scripts/seed.ts > /tmp/seed.sql
           scripts/ci-run.sh "Demo data" npx wrangler d1 execute paybase-db --remote --file /tmp/seed.sql
+          n=$(npx wrangler d1 execute paybase-db --remote --json --command "select count(*) as n from users where email in ('staff@example.com','client@example.com')" | jq -r '.[0].results[0].n')
+          echo "::notice title=Demo logins::$n of 2 demo logins are in the live database"
 
       - name: Build and deploy
         if: steps.check.outputs.ok == 'true'
