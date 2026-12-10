@@ -14,7 +14,31 @@ interface Row { key: string; label: string; value: string; formSays?: string }
  * Bureau sign-off for a new starter or client-supplied bank details. Staff tick each detail against the employee's
  * starter checklist (shown alongside) and confirm the bank details by phone. Ticks are kept in the audit trail.
  */
-export function StarterSignOff({ issue, onClose, onDone }: { issue: any; onClose: () => void; onDone: () => Promise<void> }) {
+export function StarterSignOff({ issue, queue, onClose, onDone }: { issue: any; queue?: any[]; onClose: () => void; onDone: () => Promise<void> }) {
+  // Several starters to check: slide between them, signing each off on its own.
+  const [list] = useState(() => (queue?.some((i) => i.id === issue.id) ? queue : [issue])); // fixed when opened, so signing off doesn't reshuffle it
+  const [idx, setIdx] = useState(Math.max(0, list.findIndex((i) => i.id === issue.id)));
+  const [signed, setSigned] = useState<string[]>([]);
+  const current = list[idx];
+  const nav = list.length > 1 && (
+    <div className="mb-4 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm">
+      <button className="btn-ghost !py-1" disabled={idx === 0} onClick={() => setIdx(idx - 1)}>← Previous</button>
+      <span className="font-semibold">Starter {idx + 1} of {list.length}{signed.includes(current.id) ? " (signed off)" : ""}</span>
+      <button className="btn-ghost !py-1" disabled={idx === list.length - 1} onClick={() => setIdx(idx + 1)}>Next →</button>
+    </div>
+  );
+  const afterSign = async () => {
+    const done = [...signed, current.id];
+    setSigned(done);
+    await onDone();
+    const next = list.findIndex((i, k) => k > idx && !done.includes(i.id));
+    const any = next >= 0 ? next : list.findIndex((i) => !done.includes(i.id));
+    if (any >= 0) setIdx(any); else onClose();
+  };
+  return <OneStarter key={current.id} issue={current} nav={nav} signedOff={signed.includes(current.id)} onClose={onClose} onSigned={afterSign} />;
+}
+
+function OneStarter({ issue, nav, signedOff, onClose, onSigned }: { issue: any; nav: React.ReactNode; signedOff: boolean; onClose: () => void; onSigned: () => Promise<void> }) {
   const [data, setData] = useState<{ employee: any; documentId: string | null } | null>(null);
   const [form, setForm] = useState<StarterChecklist | null>(null);
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
@@ -65,7 +89,7 @@ export function StarterSignOff({ issue, onClose, onDone }: { issue: any; onClose
     const parts = [data?.documentId ? "Details checked against their starter checklist" : "Details checked", e?.sortCode ? "bank details confirmed by phone with the employee" : null, note.trim() || null].filter(Boolean);
     try {
       await api(`/issues/${issue.id}/resolve`, { json: { action: "signoff", reason: parts.join("; "), checked: rows.map((r) => r.label) } });
-      await onDone(); onClose();
+      await onSigned();
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
 
@@ -93,8 +117,9 @@ export function StarterSignOff({ issue, onClose, onDone }: { issue: any; onClose
   );
 
   return (
-    <Modal wide={!!data?.documentId} title={`Check new starter: ${issue.employeeRef}`} onClose={onClose}>
-      {!data ? <p className="text-sm text-slate-500">{err || "Loading…"}</p> : !e ? (
+    <Modal wide={!!data?.documentId || !!nav} title={`Check new starter: ${issue.employeeRef}`} onClose={onClose}>
+      {nav}
+      {signedOff ? <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Signed off. Use Next to carry on.</p> : !data ? <p className="text-sm text-slate-500">{err || "Loading…"}</p> : !e ? (
         <p className="text-sm text-slate-600">The client hasn't sent this person's details yet.</p>
       ) : data.documentId ? (
         <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr]">
