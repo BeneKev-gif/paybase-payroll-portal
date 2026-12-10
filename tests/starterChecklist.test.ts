@@ -97,3 +97,22 @@ describe("starter checklist PDF (made-up fixture, a different layout again)", ()
     expect(r.warnings).toEqual([]);
   });
 });
+
+describe("missing employee info", async () => {
+  const { missingEmployeeInfo, taxYearStart } = await import("../src/engine/employeeInfo");
+  it("knows the tax year", () => {
+    expect(taxYearStart("2026-12-10")).toBe("2026-04-06");
+    expect(taxYearStart("2027-04-05")).toBe("2026-04-06");
+    expect(taxYearStart("2027-04-06")).toBe("2027-04-06");
+  });
+  it("lists what's missing, with NI as optional", () => {
+    const m = missingEmployeeInfo({ startDate: "2026-11-01", details: {} }, "2026-12-10");
+    expect(m.map((x) => x.field)).toEqual(["dateOfBirth", "gender", "address", "starterStatement", "bank", "niNumber"]);
+    expect(m.find((x) => x.field === "niNumber")?.optional).toBe(true);
+  });
+  it("doesn't ask long-standing staff for a starter statement, or leavers for anything", () => {
+    const full = { dateOfBirth: "1990-01-01", niNumber: "AB123456C", sortCode: "200000", accountNumber: "12345678", startDate: "2020-01-01", details: { gender: "Male", address: "1 Road", postcode: "ZZ1 1ZZ" } };
+    expect(missingEmployeeInfo(full, "2026-12-10")).toEqual([]);
+    expect(missingEmployeeInfo({ leaveDate: "2026-01-01" }, "2026-12-10")).toEqual([]);
+  });
+});

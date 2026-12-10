@@ -31,9 +31,11 @@ for (const u of [
 
 const names = [["Alex", "Morgan"], ["Sam", "Taylor"], ["Jo", "Patel"], ["Chris", "Evans"], ["Priya", "Shah"], ["Tom", "Hughes"]];
 for (const [i, [f, s]] of names.entries()) {
-  out.push(`INSERT INTO employees (id, client_id, employee_ref, forename, surname, date_of_birth, ni_number, sort_code, account_number, bank_verified_by, is_apprentice, holiday_balance_hours, updated_at)
-  VALUES (${q(`00000000-0000-4000-8000-0000000e0${101 + i}`)}, ${q(CLIENT_ID)}, ${q(String(101 + i))}, ${q(f)}, ${q(s)}, ${q(i === 4 ? null : `199${i}-0${i + 1}-15`)}, ${q(i === 2 ? null : `AB12345${i}C`)}, '200000', ${q(`5555000${i}`)}, 'Demo data', 0, 20, ${now})
-  ON CONFLICT(client_id, employee_ref) DO NOTHING;`);
+  // Made-up people. Priya (105) is left without date of birth, gender or address, to show the "missing details" list.
+  const details = i === 4 ? {} : { gender: i % 2 ? "Female" : "Male", address: `${10 + i} Demo Street, Testford`, postcode: `ZZ${i + 1} 1ZZ` };
+  out.push(`INSERT INTO employees (id, client_id, employee_ref, forename, surname, date_of_birth, ni_number, sort_code, account_number, bank_verified_by, is_apprentice, start_date, holiday_balance_hours, details, updated_at)
+  VALUES (${q(`00000000-0000-4000-8000-0000000e0${101 + i}`)}, ${q(CLIENT_ID)}, ${q(String(101 + i))}, ${q(f)}, ${q(s)}, ${q(i === 4 ? null : `199${i}-0${i + 1}-15`)}, ${q(i === 2 ? null : `AB12345${i}C`)}, '200000', ${q(`5555000${i}`)}, 'Demo data', 0, ${q(`202${i % 4}-0${i + 1}-01`)}, 20, ${q(JSON.stringify(details))}, ${now})
+  ON CONFLICT(client_id, employee_ref) DO UPDATE SET start_date = COALESCE(employees.start_date, excluded.start_date), details = COALESCE(employees.details, excluded.details);`);
 }
 
 // One open fortnightly payroll, paid on the second Friday from today.

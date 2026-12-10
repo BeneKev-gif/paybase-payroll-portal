@@ -6,6 +6,8 @@ import { Empty, Modal, StatusPill, Tabs } from "../components/ui";
 import { Messages } from "../components/Messages";
 import { MappingEditor } from "../components/MappingEditor";
 import { AddStarter } from "../components/AddStarter";
+import { FillDetails } from "../components/FillDetails";
+import { missingEmployeeInfo } from "../../engine/employeeInfo";
 import { EmployeeImport } from "../components/EmployeeImport";
 
 type T = "runs" | "employees" | "mapping" | "messages" | "invoices";
@@ -79,32 +81,49 @@ function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [filling, setFilling] = useState<any>(null);
+  const [onlyMissing, setOnlyMissing] = useState(false);
   const load = () => api(`/clients/${clientId}/employees`).then(setRows);
   useEffect(() => { load(); }, [clientId]);
-  const list = rows.filter((r) => `${r.employeeRef} ${r.forename} ${r.surname}`.toLowerCase().includes(q.toLowerCase()));
-  const missing = (r: any) => [!r.dateOfBirth && "DOB", !r.niNumber && "NI", (!r.sortCode || !r.accountNumber) && "Bank"].filter(Boolean) as string[];
+  const needs = (r: any) => missingEmployeeInfo(r).filter((m) => !m.optional);
+  const short: Record<string, string> = { dateOfBirth: "date of birth", gender: "gender", address: "address", startDate: "start date", starterStatement: "starter statement", bank: "bank", niNumber: "NI" };
+  const incomplete = rows.filter((r) => needs(r).length);
+  const list = rows.filter((r) => `${r.employeeRef} ${r.forename} ${r.surname}`.toLowerCase().includes(q.toLowerCase()) && (!onlyMissing || needs(r).length));
+  const bankToConfirm = (r: any) => r.sortCode && !r.bankVerifiedBy && (String(r.details?.addedBy ?? "").includes("(client)") || r.details?.bankNeedsPhoneCheck);
   return (
     <div className="space-y-4">
+      {incomplete.length > 0 ? (
+        <div className="card flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50 p-5">
+          <div><h3 className="font-semibold text-amber-900">{incomplete.length} {incomplete.length === 1 ? "person needs" : "people need"} details before we can pay them properly</h3>
+            <p className="mt-0.5 text-sm text-amber-800">{staff ? "The client sees this list on their People page." : "Fill these in now and payroll day goes quicker. Click a name's button to add what's missing."}</p></div>
+          <button className="btn-ghost bg-white" onClick={() => setOnlyMissing(!onlyMissing)}>{onlyMissing ? "Show everyone" : "Show only these"}</button>
+        </div>
+      ) : rows.length > 0 && <div className="card border-emerald-200 bg-emerald-50 p-4 text-sm font-medium text-emerald-800">Everyone has the details we need.</div>}
       <div className="flex items-center justify-between gap-3">
         <input className="input max-w-xs" placeholder="Search employees" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="text-sm text-slate-500">{rows.length} employees · {rows.filter((r) => missing(r).length).length} with missing details</div>
+        <div className="text-sm text-slate-500">{rows.length} employees</div>
         <div className="flex gap-2"><button className={staff ? "btn-ghost" : "btn-primary"} onClick={() => setAdding(true)}>Add new starter</button>{staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button>}</div>
       </div>
       {adding && <AddStarter clientId={clientId} staff={staff} onClose={() => setAdding(false)} onDone={load} />}
+      {filling && <FillDetails clientId={clientId} emp={filling} missing={missingEmployeeInfo(filling)} onClose={() => setFilling(null)} onDone={load} />}
       {importing && <EmployeeImport clientId={clientId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       <div className="card overflow-x-auto">
         <table className="w-full whitespace-nowrap">
-          <thead className="bg-slate-50"><tr><th className="th">Ref</th><th className="th">Name</th><th className="th">Date of birth</th><th className="th">NI number</th><th className="th">Bank</th><th className="th">Holiday balance</th><th className="th">Status</th></tr></thead>
-          <tbody className="divide-y divide-slate-100">{list.map((r) => (
-            <tr key={r.id}>
-              <td className="td font-medium">{r.employeeRef}</td><td className="td">{r.forename} {r.surname}</td><td className="td">{date(r.dateOfBirth)}</td><td className="td font-mono text-xs">{r.niNumber ?? "–"}</td>
-              <td className="td font-mono text-xs">{r.sortCode ? `${r.sortCode} ${r.accountNumber}` : "–"}</td>
-              <td className="td tabular-nums">{r.holidayBalanceHours != null ? `${r.holidayBalanceHours} h` : "–"}</td>
-              <td className="td">{missing(r).length ? <span className="pill bg-amber-100 text-amber-800">Missing {missing(r).join(", ")}</span> : r.leaveDate ? <span className="pill bg-slate-100">Left {date(r.leaveDate)}</span> : <span className="pill bg-emerald-100 text-emerald-800">Complete</span>}</td>
-            </tr>))}</tbody>
+          <thead className="bg-slate-50"><tr><th className="th">Ref</th><th className="th">Name</th><th className="th">Date of birth</th><th className="th">NI number</th><th className="th">Bank</th><th className="th">Holiday balance</th><th className="th">Status</th><th className="th" /></tr></thead>
+          <tbody className="divide-y divide-slate-100">{list.map((r) => {
+            const m = needs(r), all = missingEmployeeInfo(r);
+            return (
+              <tr key={r.id}>
+                <td className="td font-medium">{r.employeeRef}</td><td className="td">{r.forename} {r.surname}</td><td className="td">{date(r.dateOfBirth)}</td><td className="td font-mono text-xs">{r.niNumber ?? "–"}</td>
+                <td className="td font-mono text-xs">{r.sortCode ? `${r.sortCode} ${r.accountNumber}` : "–"}</td>
+                <td className="td tabular-nums">{r.holidayBalanceHours != null ? `${r.holidayBalanceHours} h` : "–"}</td>
+                <td className="td">{r.leaveDate ? <span className="pill bg-slate-100">Left {date(r.leaveDate)}</span> : m.length ? <span className="pill bg-amber-100 text-amber-800" title={m.map((x) => `${x.label}: ${x.why}`).join("\n")}>Needs {m.map((x) => short[x.field]).join(", ")}</span> : bankToConfirm(r) ? <span className="pill bg-sky-100 text-sky-800">{staff ? "Bank to confirm by phone" : "We're confirming bank details"}</span> : <span className="pill bg-emerald-100 text-emerald-800">Complete</span>}</td>
+                <td className="td text-right">{!r.leaveDate && all.length > 0 && <button className={m.length ? "btn-primary !py-1 text-xs" : "text-xs font-semibold underline"} onClick={() => setFilling(r)}>{m.length ? "Add missing details" : "Add NI number"}</button>}</td>
+              </tr>);
+          })}</tbody>
         </table>
       </div>
-      {!staff && <p className="text-xs text-slate-500">To change an existing employee's details or bank account, send us a message. Bank detail changes are always verified by the bureau before they are used.</p>}
+      {!staff && <p className="text-xs text-slate-500">To change details we already hold, or bank details, send us a message. Bank detail changes are always confirmed by us before they are used.</p>}
     </div>
   );
 }

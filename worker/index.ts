@@ -352,6 +352,47 @@ app.get("/api/issues/:id/starter-review", requireStaff, async (c) => {
   return c.json({ employee: maskEmployee(emp, true), documentId: (emp.details as Record<string, string> | null)?.starterChecklistDoc ?? null });
 });
 
+/**
+ * Fill gaps in an employee's record from the People page (client or staff). Only blanks can be filled: changing
+ * something already held goes through the bureau. Bank details filled here are held back until phone-confirmed.
+ */
+app.post("/api/clients/:cid/employees/:eid/fill", async (c) => {
+  const body = z.object({
+    dateOfBirth: isoDate.optional(), niNumber: z.string().max(13).optional(), startDate: isoDate.optional(),
+    gender: z.enum(["Male", "Female"]).optional(), address: z.string().max(200).optional(), postcode: z.string().max(10).optional(),
+    starterStatement: z.enum(["A", "B", "C"]).optional(), sortCode: z.string().max(10).optional(), accountNumber: z.string().max(12).optional(),
+  }).parse(await c.req.json());
+  const clientId = c.req.param("cid")!;
+  if (!canAccessClient(c.get("user"), clientId)) return c.json({ error: "Not found" }, 404);
+  const db = c.get("db");
+  const [emp] = await db.select().from(employees).where(and(eq(employees.id, c.req.param("eid")!), eq(employees.clientId, clientId)));
+  if (!emp) return c.json({ error: "Not found" }, 404);
+  const set: Record<string, unknown> = {};
+  const details: Record<string, string> = { ...((emp.details as Record<string, string> | null) ?? {}) };
+  const filled: string[] = [];
+  if (body.dateOfBirth && !emp.dateOfBirth) { set.dateOfBirth = body.dateOfBirth; filled.push("date of birth"); }
+  if (body.startDate && !emp.startDate) { set.startDate = body.startDate; filled.push("start date"); }
+  if (body.niNumber?.trim() && !emp.niNumber) {
+    const ni = body.niNumber.replace(/\s/g, "").toUpperCase();
+    if (!/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. AB123456C)" }, 400);
+    set.niNumber = ni; filled.push("NI number");
+  }
+  if (body.gender && !details.gender) { details.gender = body.gender; filled.push("gender"); }
+  if (body.address?.trim() && !details.address) { details.address = body.address.trim(); filled.push("address"); }
+  if (body.postcode?.trim() && !details.postcode) { details.postcode = body.postcode.trim().toUpperCase(); filled.push("postcode"); }
+  if (body.starterStatement && !details.starterStatement) { details.starterStatement = body.starterStatement; filled.push("starter statement"); }
+  if (body.sortCode || body.accountNumber) {
+    if (emp.sortCode || emp.accountNumber) return c.json({ error: "Bank details are already on record. Message us to change them." }, 409);
+    const sc = (body.sortCode ?? "").replace(/\D/g, ""), acc = (body.accountNumber ?? "").replace(/\D/g, "");
+    if (sc.length !== 6 || acc.length !== 8) return c.json({ error: "Sort code needs 6 digits and account number 8 digits" }, 400);
+    set.sortCode = sc; set.accountNumber = acc; set.bankVerifiedBy = null; details.bankNeedsPhoneCheck = "yes"; filled.push("bank details");
+  }
+  if (!filled.length) return c.json({ error: "Nothing new to save. Details already on record can only be changed by us: send a message." }, 409);
+  await db.update(employees).set({ ...set, details, updatedAt: new Date() }).where(eq(employees.id, emp.id));
+  await audit(c, `Details added for ${emp.employeeRef}: ${filled.join(", ")}`, { clientId }, { employeeRef: emp.employeeRef, filled, bank: set.sortCode ? "supplied, not verified" : undefined });
+  return c.json({ ok: true, filled });
+});
+
 /** Fill a missing date of birth or NI number. Only fills blanks; changing existing details goes through the bureau. */
 app.post("/api/issues/:id/details", async (c) => {
   const body = z.object({ dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), niNumber: z.string().max(13).optional() }).parse(await c.req.json());

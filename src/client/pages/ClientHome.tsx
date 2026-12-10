@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api, date, gbp } from "../api";
 import { useSession } from "../session";
 import { waitingOnClient } from "../../engine/answers";
+import { missingEmployeeInfo } from "../../engine/employeeInfo";
 import { Deadline, Tracker, clientStep, dayLong, dayShort, dm, dueShort, periodName, periodWord, timeLeft } from "../components/journey";
 
 /** Client home: one next step, said plainly, with the deadline. Everything else is secondary. */
@@ -13,8 +14,10 @@ export function ClientHome() {
   const [invs, setInvs] = useState<any[]>([]);
   const [client, setClient] = useState<any>(null);
   const [detail, setDetail] = useState<any>(null);
+  const [people, setPeople] = useState<any[]>([]);
   useEffect(() => {
     if (!user?.clientId) return;
+    api(`/clients/${user.clientId}/employees`).then(setPeople);
     api(`/clients/${user.clientId}`).then(setClient);
     api(`/clients/${user.clientId}/runs`).then(setRuns);
     api(`/clients/${user.clientId}/messages`).then(setMsgs);
@@ -32,13 +35,14 @@ export function ClientHome() {
   const last = runs.find((r) => r.status === "completed");
   const hour = new Date().getHours();
   const step = current ? clientStep(current) : 4;
+  const needDetails = people.filter((p) => missingEmployeeInfo(p).some((m) => !m.optional));
   const toSort = detail ? detail.issues.filter(waitingOnClient).length : null;
 
   const hero = (() => {
     if (!current) return { title: "Nothing to do right now", body: "We'll open your next payroll and let you know when we need your hours.", cta: null as null | string };
     switch (current.status) {
       case "awaiting_data": return { title: "Your next payroll needs one thing from you", body: `Send this ${periodName(freq)}'s hours. Upload the spreadsheet you always use: we read it as it is.`, cta: `Send this ${periodName(freq)}'s hours` };
-      case "client_fixing": return { title: toSort ? `${toSort} thing${toSort > 1 ? "s" : ""} to sort before we run your payroll` : "Everything's sorted: send it to us", body: "Usually takes about five minutes. Everything else has already been checked.", cta: toSort ? "Sort them now" : "Send to Ark Benefits" };
+      case "client_fixing": return { title: toSort ? `${toSort} thing${toSort > 1 ? "s" : ""} to sort before we run your payroll` : "Everything's sorted: complete your payroll", body: "Usually takes about five minutes. Everything else has already been checked.", cta: toSort ? "Sort them now" : "Complete payroll" };
       case "awaiting_client_approval":
         return current.clientApprovedAt
           ? { title: `All done. Staff are paid ${dayLong(current.payDate)}`, body: "Thank you for approving. Payslips and reports are in Documents.", cta: "See payslips and reports" }
@@ -95,6 +99,13 @@ export function ClientHome() {
         </div>
 
         <aside className="space-y-4">
+          {needDetails.length > 0 && (
+            <div className="card border-amber-200 bg-amber-50 p-5">
+              <h3 className="font-semibold text-amber-900">{needDetails.length} {needDetails.length === 1 ? "person is" : "people are"} missing details</h3>
+              <p className="mt-1 text-sm text-amber-800">Fill them in before you send hours and payroll goes quicker.</p>
+              <Link to={`/clients/${user?.clientId}/employees`} className="btn-primary mt-3 inline-flex">Add missing details</Link>
+            </div>
+          )}
           <div className="card p-5">
             <h3 className="font-semibold">We need from you</h3>
             {requests.length === 0 ? <p className="mt-2 text-sm text-slate-500">Nothing at the moment.</p> : (

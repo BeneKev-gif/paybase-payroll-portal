@@ -217,8 +217,8 @@ function SortItems({ d, reload, onResend }: { d: any; reload: () => Promise<void
         )}
 
         <div className="card flex flex-wrap items-center justify-between gap-4 p-5">
-          <div className="text-sm text-slate-600">{left ? "Sort the items above first, or message us if you're stuck." : "All sorted. Send it and we'll run your payroll."}</div>
-          <button className="btn-primary btn-lg" disabled={left > 0 || busy} onClick={send}>{busy ? "Sending…" : "Send to Ark Benefits"}</button>
+          <div className="text-sm text-slate-600">{left ? "Sort the items above first, or message us if you're stuck." : "All sorted. Complete it and we'll run it, then send you the final figures to approve."}</div>
+          <button className="btn-primary btn-lg" disabled={left > 0 || busy} onClick={send}>{busy ? "Completing…" : "Complete payroll"}</button>
         </div>
         {err && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
       </div>
