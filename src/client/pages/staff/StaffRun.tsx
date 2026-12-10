@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api, dateTime, gbp } from "../../api";
 import { ReasonModal, Tabs } from "../../components/ui";
 import { StarterSignOff } from "../../components/StarterSignOff";
+import { PdfPages } from "../../components/StarterChecklist";
 import { RereadFile } from "../../components/RereadFile";
 import { Checklist, Documents, IssuesList, LinesTable, ReconciliationTable } from "../../components/runParts";
 import { Messages } from "../../components/Messages";
@@ -228,6 +229,8 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
   const bad = rec ? rec.rows.filter((r: any) => r.statuses[0] !== "ok").length + rec.unmatchedBankPayments.length : 0;
 
   const [dlErr, setDlErr] = useState("");
+  const [view, setView] = useState<string | null>(null);
+  const reports = (d.documents ?? []).filter((x: any) => x.kind === "report");
   const [dlNote, setDlNote] = useState("");
   const [force2, setForce2] = useState(false);
   const [matching, setMatching] = useState(false);
@@ -331,15 +334,39 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
           </div>
         )}
       </div>
-      {rec && !rec.ok && <ReconciliationTable recon={rec} />}
-      <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
-        <span className="text-sm text-slate-600">{rec?.ok ? "Sage matches. The client sees totals, changes and what money to have ready." : rec ? "Sage doesn't match yet. Fix it, or send anyway with a recorded reason." : "Drop Sage's reports above first. For a demo without Sage, you can send without them and give a reason."}</span>
-        <div className="flex gap-2">
-          {!rec?.ok && <button className="btn-ghost" onClick={() => setForce(true)}>{rec ? "Send anyway" : "Send without Sage's reports"}</button>}
-          <button className="btn-primary btn-lg" disabled={!rec?.ok} onClick={() => act("send-for-approval")}>Send to {client.name} for approval</button>
+      <div className="card p-6">
+        <div className="eyebrow">d.</div>
+        <h2 className="font-semibold">Review, then send to {client.name} for final sign-off</h2>
+        <p className="mt-1 text-sm text-slate-600">This is what {client.name} will check: Sage's figures and the reports below. Nothing needs opening.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+          <Fig2 label="People" value={String(run.totals?.employees ?? "–")} />
+          <Fig2 label="Gross the client sent" value={gbp(run.totals?.gross)} />
+          <Fig2 label="Sage gross" value={rec ? gbp(rec.totals.sageGross) : "No report yet"} tone={rec ? (rec.totals.sageGross === rec.totals.approvedGross ? "ok" : "warn") : undefined} />
+          <Fig2 label="Sage take-home pay" value={rec ? gbp(rec.totals.sageNet) : "No report yet"} />
+        </div>
+        {rec && <div className="mt-4"><ReconciliationTable recon={rec} /></div>}
+        {reports.length > 0 ? (
+          <div className="mt-4 space-y-2">
+            <div className="text-sm font-semibold">Reports {client.name} will see</div>
+            <div className="flex flex-wrap gap-2">{reports.map((doc: any) => <button key={doc.id} className={`pill ${view === doc.id ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-700"}`} onClick={() => setView(view === doc.id ? null : doc.id)}>{doc.name}</button>)}</div>
+            {view && reports.find((x: any) => x.id === view && /\.pdf$/i.test(x.name)) && <div className="max-h-[70vh] overflow-y-auto rounded-xl bg-slate-100 p-3"><PdfPages key={view} src={`/api/documents/${view}?inline=1`} /></div>}
+            {view && !reports.find((x: any) => x.id === view && /\.pdf$/i.test(x.name)) && <p className="text-sm text-slate-500">Spreadsheet: its figures are in the table above.</p>}
+          </div>
+        ) : <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">No payslips or payment report yet. Drop them in box c to show them here and to {client.name}.</p>}
+        <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
+          <button className="btn-go btn-lg" onClick={() => (rec?.ok ? act("send-for-approval") : setForce(true))}>Send to {client.name} for final sign-off</button>
+          <span className="text-sm text-slate-600">{rec?.ok ? "Sage matches to the penny." : rec ? "Sage doesn't match exactly, so you'll be asked for a reason." : "No Sage reports yet, so you'll be asked for a reason (fine for a demo)."}</span>
         </div>
       </div>
       {force && <ReasonModal title="Send without a clean match" help={rec ? "Sage doesn't match what the client approved. Record why it's still right to send it. This goes in the audit trail." : "No Sage reports have been checked, so the client gets no payslips or payment report to review. Record why (for example \"Demo without Sage\"). This goes in the audit trail."} cta="Send for approval" onClose={() => setForce(false)} onSubmit={async (reason) => { await api(`/runs/${run.id}/send-for-approval`, { json: { force: true, reason } }); await reload(); }} />}
     </>
+  );
+}
+
+function Fig2({ label, value, tone }: { label: string; value: string; tone?: "ok" | "warn" }) {
+  return (
+    <div className={`rounded-xl border p-3 ${tone === "ok" ? "border-emerald-200 bg-emerald-50" : tone === "warn" ? "border-amber-200 bg-amber-50" : "border-slate-200"}`}>
+      <div className="text-xs text-slate-500">{label}</div><div className="mt-0.5 font-semibold tabular-nums">{value}</div>
+    </div>
   );
 }
