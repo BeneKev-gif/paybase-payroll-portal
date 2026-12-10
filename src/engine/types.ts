@@ -1,12 +1,13 @@
 // Core payroll-engine types. Pure TypeScript: runs in the browser, Node and Cloudflare Workers.
 
 /** Pay elements the portal understands. Each maps to a Sage payment reference per site. */
-export type PayElement = "basicHours" | "holidayHours" | "tronc" | "tips" | "ssp" | "bonus" | "overtimeHours";
+export type PayElement = "basicHours" | "holidayHours" | "holidayPay" | "tronc" | "tips" | "ssp" | "bonus" | "overtimeHours";
 
 export const PAY_ELEMENTS: { key: PayElement; label: string; kind: "hours" | "amount" }[] = [
   { key: "basicHours", label: "Basic hours", kind: "hours" },
   { key: "overtimeHours", label: "Overtime hours", kind: "hours" },
   { key: "holidayHours", label: "Holiday hours", kind: "hours" },
+  { key: "holidayPay", label: "Holiday pay (amount)", kind: "amount" },
   { key: "tronc", label: "Tronc", kind: "amount" },
   { key: "tips", label: "Card tips", kind: "amount" },
   { key: "bonus", label: "Bonus", kind: "amount" },
@@ -17,7 +18,7 @@ export const PAY_ELEMENTS: { key: PayElement; label: string; kind: "hours" | "am
 export type InputField =
   | "employeeRef" | "forename" | "surname" | "fullName" | "site" | "comment"
   | "basicHours" | "basicRate" | "overtimeHours" | "overtimeRate"
-  | "holidayHours" | "holidayRate" | "tronc" | "tips" | "bonus" | "ssp" | "deductions" | "total";
+  | "holidayHours" | "holidayRate" | "holidayPay" | "tronc" | "tips" | "bonus" | "ssp" | "deductions" | "total";
 
 export const INPUT_FIELDS: { key: InputField; label: string; required?: boolean }[] = [
   { key: "employeeRef", label: "Employee number", required: true },
@@ -32,6 +33,7 @@ export const INPUT_FIELDS: { key: InputField; label: string; required?: boolean 
   { key: "overtimeRate", label: "Overtime rate" },
   { key: "holidayHours", label: "Holiday hours" },
   { key: "holidayRate", label: "Holiday hourly rate" },
+  { key: "holidayPay", label: "Holiday pay (£ amount)" },
   { key: "tronc", label: "Tronc" },
   { key: "tips", label: "Card tips" },
   { key: "bonus", label: "Bonus" },
@@ -96,6 +98,8 @@ export interface PayLine {
   overtimeRate: number;
   holidayHours: number;
   holidayRate: number;
+  /** Holiday pay given as a money amount (files with no holiday hours). Older saved lines don't have it. */
+  holidayPay?: number;
   tronc: number;
   tips: number;
   bonus: number;

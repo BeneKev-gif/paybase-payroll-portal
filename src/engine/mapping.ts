@@ -43,6 +43,7 @@ export function suggestColumns(headers: string[]): Partial<Record<InputField, st
     overtimeRate: ["overtimerate", "otrate"],
     holidayHours: ["holidayhours", "holhours", "holhrs", "annualleavehours"],
     holidayRate: ["holidayhourlyrate", "holidayrate", "holrate"],
+    holidayPay: ["holidaypay", "holidaypayamount", "holidayamount", "holpay", "accruedholidaypay", "holidaypayaccrued"],
     tronc: ["grosstronc", "tronc", "troncamount", "servicecharge"],
     tips: ["cctips", "cardtips", "tips"],
     bonus: ["bonus", "commission"],
@@ -80,7 +81,8 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
   const missing: [InputField, string][] = [];
   for (const [field, name] of Object.entries(mapping.columns) as [InputField, string][]) {
     if (!name) continue;
-    const idx = header.indexOf(normHeader(name));
+    // Two columns with the same heading (e.g. "TOTAL (£)" before and after holiday pay): the row total is the last one.
+    const idx = field === "total" ? header.lastIndexOf(normHeader(name)) : header.indexOf(normHeader(name));
     if (idx < 0) missing.push([field, name]);
     else colIndex[field] = idx;
   }
@@ -134,6 +136,7 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
       overtimeRate: num(row, "overtimeRate", rowNumber),
       holidayHours: num(row, "holidayHours", rowNumber),
       holidayRate: num(row, "holidayRate", rowNumber),
+      holidayPay: num(row, "holidayPay", rowNumber),
       tronc: num(row, "tronc", rowNumber),
       tips: num(row, "tips", rowNumber),
       bonus: num(row, "bonus", rowNumber),

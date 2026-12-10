@@ -16,13 +16,13 @@ const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,
 
 /** Gross for one row, rounding each payment to the penny first, as Sage does (verified against WK35 payment summary). */
 export function lineGross(l: PayLine) {
-  return round2(round2(l.basicHours * l.basicRate) + round2(l.overtimeHours * l.overtimeRate) + round2(l.holidayHours * l.holidayRate) + l.tronc + l.tips + l.bonus + l.ssp);
+  return round2(round2(l.basicHours * l.basicRate) + round2(l.overtimeHours * l.overtimeRate) + round2(l.holidayHours * l.holidayRate) + (l.holidayPay ?? 0) + l.tronc + l.tips + l.bonus + l.ssp);
 }
 
 export function totals(lines: PayLine[], clientStatedGross: number | null = null): RunTotals {
   const sum = (f: (l: PayLine) => number) => round2(lines.reduce((a, l) => a + round2(f(l)), 0));
   const basicPay = sum((l) => l.basicHours * l.basicRate + l.overtimeHours * l.overtimeRate);
-  const holidayPay = sum((l) => l.holidayHours * l.holidayRate);
+  const holidayPay = sum((l) => l.holidayHours * l.holidayRate + (l.holidayPay ?? 0));
   const tronc = sum((l) => l.tronc);
   const tips = sum((l) => l.tips);
   const other = sum((l) => l.bonus + l.ssp);
@@ -48,7 +48,8 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
     const rows = [l.rowNumber];
     for (const el of PAY_ELEMENTS) {
       const v = el.key === "basicHours" ? l.basicHours : el.key === "overtimeHours" ? l.overtimeHours : el.key === "holidayHours" ? l.holidayHours : (l as unknown as Record<string, number>)[el.key];
-      if (v && !ctx.config.paymentRefs[l.site]?.[el.key]) {
+      const refs = ctx.config.paymentRefs[l.site];
+      if (v && !(refs?.[el.key] || (el.key === "holidayPay" && refs?.holidayHours))) {
         issues.push({ code: "NO_PAYMENT_REF", severity: "blocker", clearableBy: "bureau", employeeRef: l.employeeRef, rowNumbers: rows,
           title: `No Sage payment code for ${el.label} at ${l.site}`,
           detail: `Row ${l.rowNumber} has ${el.label.toLowerCase()} at site "${l.site}", but no Sage payment reference is set up for that combination.` });

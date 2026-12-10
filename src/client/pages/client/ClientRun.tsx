@@ -63,6 +63,12 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
       const best = w.sheets.map((s, i) => ({ i, n: applyMapping(s.data as any, mapping).lines.length })).sort((a, b) => b.n - a.n)[0];
       setWb(w); setSheetIdx(best?.i ?? 0);
       if (!best?.n) { const d = w.sheets[best?.i ?? 0].data as any; const hs = (d[guessHeaderRow(d)] ?? []).map((x: unknown) => String(x ?? "").trim()); setCols({ ...suggestColumns(hs) } as Record<string, string>); setMatching(true); }
+      else {
+        // A holiday pay amount column the saved layout doesn't know yet (added after it was saved): pick it up.
+        const d = w.sheets[best.i].data as any; const hs = (d[guessHeaderRow(d)] ?? []).map((x: unknown) => String(x ?? "").trim());
+        const hp = suggestColumns(hs).holidayPay;
+        if (hp && !cols.holidayPay && !Object.values(cols).includes(hp)) { setCols({ ...cols, holidayPay: hp }); setMatching(true); }
+      }
     } catch { setErr("We couldn't open that file. Send an Excel (.xlsx) or CSV file."); setFile(null); }
   };
   const read = useMemo(() => {

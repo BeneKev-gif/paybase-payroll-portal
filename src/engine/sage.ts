@@ -19,6 +19,8 @@ export function buildSageLines(lines: PayLine[], config: ClientConfig): SageLine
     push("basicHours", l.basicHours, l.basicRate);
     push("overtimeHours", l.overtimeHours, l.overtimeRate);
     push("holidayHours", l.holidayHours, l.holidayRate);
+    // Holiday pay as an amount: its own Sage code if set up, otherwise the holiday code as 1.00 x amount.
+    if (l.holidayPay) { const paymentRef = refs.holidayPay ?? refs.holidayHours; if (paymentRef) out.push({ employeeRef: l.employeeRef, paymentRef, hours: 1, rate: round2(l.holidayPay), element: "holidayPay", site: l.site }); }
     push("tronc", 1, l.tronc);
     push("tips", 1, l.tips);
     push("bonus", 1, l.bonus);
