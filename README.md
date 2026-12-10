@@ -65,6 +65,7 @@ D1 limits worth knowing: 100 values per statement and 50 statements per request 
 ## Deploying from GitHub (no command line)
 
 `.github/workflows/deploy.yml` deploys automatically on every push to main (and on **Actions > Deploy to Cloudflare > Run workflow**). Without the secrets it skips quietly.
+Test site: https://paybase-payroll-portal.kevin-ross-8db.workers.dev (made-up Demo Bistro data only).
 It needs three repository secrets: `CLOUDFLARE_API_TOKEN` (Edit Cloudflare Workers template plus Account > D1 > Edit),
 `CLOUDFLARE_ACCOUNT_ID` and `DEMO_PASSWORD`. On first run it creates the EU R2 bucket and
 the EU D1 database, applies migrations, loads made-up demo data, deploys, and creates `SESSION_SECRET` once.
