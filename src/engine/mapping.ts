@@ -30,21 +30,21 @@ export function guessHeaderRow(sheet: Sheet): number {
 /** Suggests a mapping from header names using simple synonyms. Staff confirm it before it is saved. */
 export function suggestColumns(headers: string[]): Partial<Record<InputField, string>> {
   const syn: Record<InputField, string[]> = {
-    employeeRef: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "staffno", "ref"],
-    forename: ["employeename", "forename", "firstname", "first"],
+    employeeRef: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "staffno", "staffid", "employeeid", "ref"],
+    forename: ["employeename", "forename", "firstname", "first", "givenname"],
     surname: ["surname", "lastname", "familyname"],
     site: ["site", "location", "venue", "branch", "store"],
     comment: ["comments", "comment", "notes", "note"],
-    basicHours: ["basichours", "hours", "hoursworked", "normalhours"],
+    basicHours: ["basichours", "hours", "hrs", "hoursworked", "normalhours"],
     basicRate: ["basichourlyrate", "hourlyrate", "rate", "basicrate", "payrate"],
     overtimeHours: ["overtimehours", "othours", "overtime"],
     overtimeRate: ["overtimerate", "otrate"],
-    holidayHours: ["holidayhours", "holhours", "annualleavehours"],
+    holidayHours: ["holidayhours", "holhours", "holhrs", "annualleavehours"],
     holidayRate: ["holidayhourlyrate", "holidayrate", "holrate"],
-    tronc: ["grosstronc", "tronc", "troncamount"],
+    tronc: ["grosstronc", "tronc", "troncamount", "servicecharge"],
     tips: ["cctips", "cardtips", "tips"],
     bonus: ["bonus", "commission"],
-    ssp: ["ssp", "statutorysickpay"],
+    ssp: ["ssp", "statutorysickpay", "sickpay"],
     deductions: ["deductions", "uniform", "accommodationoffset"],
     total: ["total", "grosspay", "totalpay"],
   };

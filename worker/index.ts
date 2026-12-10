@@ -425,6 +425,22 @@ app.patch("/api/clients/:cid/employees/:eid", async (c) => {
   return c.json({ ok: true, changed: Object.keys(changed), late: lm.late });
 });
 
+/**
+ * The client matches the columns in their own hours spreadsheet. Only the column matches change: site rules, Sage
+ * payment codes and pay rules stay with the bureau. Audited, so staff can see what was changed and by whom.
+ */
+app.post("/api/clients/:id/hours-columns", async (c) => {
+  const cl = await loadClient(c, c.req.param("id")!);
+  if (!cl) return c.json({ error: "Not found" }, 404);
+  const { columns } = z.object({ columns: z.record(z.string().max(40), z.string().max(200)) }).parse(await c.req.json());
+  if (!columns.employeeRef) return c.json({ error: "Choose the column with the employee number" }, 400);
+  const config = cl.config as ClientConfig;
+  const next = { ...config, mapping: { ...config.mapping, columns: columns as ClientConfig["mapping"]["columns"] } };
+  await c.get("db").update(clients).set({ config: next }).where(eq(clients.id, cl.id));
+  await audit(c, `Hours spreadsheet columns matched by ${c.get("user").role}`, { clientId: cl.id }, { before: config.mapping.columns, after: columns });
+  return c.json({ ok: true });
+});
+
 /** Remember which columns a client's new-starter spreadsheet uses. Clients may change only this part of their settings. */
 app.post("/api/clients/:id/starter-columns", async (c) => {
   const cl = await loadClient(c, c.req.param("id")!);

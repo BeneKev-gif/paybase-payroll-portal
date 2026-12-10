@@ -8,7 +8,8 @@ import type { StarterChecklist } from "../../../engine/starterChecklist";
 import { Documents } from "../../components/runParts";
 import { Messages } from "../../components/Messages";
 import { Deadline, Dropzone, Tick, Tracker, clientStep, dayLong, dayShort, dm, dueShort, hmrcDue, periodName, periodWord } from "../../components/journey";
-import { applyMapping } from "../../../engine/mapping";
+import { applyMapping, guessHeaderRow, suggestColumns } from "../../../engine/mapping";
+import { INPUT_FIELDS } from "../../../engine/types";
 import { totals as runTotals } from "../../../engine/checks";
 import { bureau } from "../../brand";
 import { answersFor, waitingOnClient, type ClientAnswer } from "../../../engine/answers";
@@ -44,6 +45,10 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
   const [stated, setStated] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // The client can match their own columns; saved to their settings so next time it just reads.
+  const [cols, setCols] = useState<Record<string, string>>(client.config.mapping.columns);
+  const [matching, setMatching] = useState(false);
+  const mapping = { ...client.config.mapping, columns: cols };
   useEffect(() => { api(`/clients/${client.id}/employees`).then(setStaffList).catch(() => setStaffList([])); }, [client.id]);
 
   const pick = async (f: File) => {
@@ -51,13 +56,14 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
     try {
       const w = await readWorkbook(f);
       // Spreadsheets often carry scratch tabs: choose the sheet where the most pay lines can be read.
-      const best = w.sheets.map((s, i) => ({ i, n: applyMapping(s.data as any, client.config.mapping).lines.length })).sort((a, b) => b.n - a.n)[0];
+      const best = w.sheets.map((s, i) => ({ i, n: applyMapping(s.data as any, mapping).lines.length })).sort((a, b) => b.n - a.n)[0];
       setWb(w); setSheetIdx(best?.i ?? 0);
+      if (!best?.n) { const d = w.sheets[best?.i ?? 0].data as any; const hs = (d[guessHeaderRow(d)] ?? []).map((x: unknown) => String(x ?? "").trim()); setCols({ ...suggestColumns(hs) } as Record<string, string>); setMatching(true); }
     } catch { setErr("We couldn't open that file. Send an Excel (.xlsx) or CSV file."); setFile(null); }
   };
   const read = useMemo(() => {
     if (!wb) return null;
-    const lines = applyMapping(wb.sheets[sheetIdx].data as any, client.config.mapping).lines;
+    const lines = applyMapping(wb.sheets[sheetIdx].data as any, mapping).lines;
     const t = runTotals(lines);
     const refs = new Set(lines.map((l) => l.employeeRef));
     const known = new Map(staffList.map((e) => [e.employeeRef, e]));
@@ -65,10 +71,17 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
     const missing = staffList.filter((e) => !e.leaveDate && !refs.has(e.employeeRef)).map((e) => `${e.forename} ${e.surname}`);
     const hours = lines.reduce((a, l) => a + l.basicHours + l.overtimeHours, 0);
     return { lines, t, people: refs.size, hours, newPeople, missing };
-  }, [wb, sheetIdx, staffList, client.config.mapping]);
+  }, [wb, sheetIdx, staffList, cols]);
+  const headers = useMemo(() => { if (!wb) return []; const d = wb.sheets[sheetIdx].data as any; return (d[guessHeaderRow(d)] ?? []).map((x: unknown) => String(x ?? "").trim()).filter(Boolean) as string[]; }, [wb, sheetIdx]);
+  const saveCols = async () => {
+    setBusy(true); setErr("");
+    try { await api(`/clients/${client.id}/hours-columns`, { json: { columns: Object.fromEntries(Object.entries(cols).filter(([, v]) => v)) } }); setMatching(false); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
 
   const submit = async () => {
     if (!file || !wb) return;
+    if (matching) await saveCols();
     setBusy(true); setErr("");
     const fd = new FormData();
     fd.append("file", file);
@@ -98,9 +111,24 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
               <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${read.lines.length ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}><Tick /></span>
               <div>
                 <div className="font-semibold">{read.lines.length ? `We read your file: ${file?.name}` : `We couldn't find the usual columns in ${file?.name}`}</div>
-                <div className="text-sm text-slate-500">{read.lines.length ? "Same layout as we have set up for you, so nothing to set up." : "Send it anyway and your payroll team will set it up, or choose another file."}</div>
+                <div className="text-sm text-slate-500">{read.lines.length ? (matching ? "Using the columns you've matched below." : "Same layout as last time, so nothing to set up.") : "Tell us which column is which below. We'll remember it for next time."}</div>
+                {!matching && read.lines.length > 0 && <button className="mt-1 text-xs font-semibold text-brand-700 underline" onClick={() => setMatching(true)}>Change which column is which</button>}
               </div>
             </div>
+            {matching && (
+              <div className="mt-5 rounded-xl border border-slate-200 p-4">
+                <div className="mb-3 font-semibold">Which column is which?</div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {INPUT_FIELDS.filter((x) => x.key !== "total").map((x) => (
+                    <div key={x.key}><label className="label">{x.label}{x.required ? " (needed)" : ""}</label>
+                      <select className="input" value={cols[x.key] ?? ""} onChange={(e) => setCols({ ...cols, [x.key]: e.target.value })}>
+                        <option value="">Not in my sheet</option>{headers.map((h) => <option key={h} value={h}>{h}</option>)}
+                      </select></div>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-slate-500">{read.lines.length ? `${read.lines.length} pay lines read with these columns.` : "Choose at least the employee number and hours or pay columns."} We'll remember this for your next file.</p>
+              </div>
+            )}
             {wb.sheets.length > 1 && (
               <div className="mt-4 max-w-xs"><label className="label">Tab in your spreadsheet</label>
                 <select className="input" value={sheetIdx} onChange={(e) => setSheetIdx(Number(e.target.value))}>{wb.sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}</select>
@@ -130,7 +158,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
             )}
             {err && <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
             <div className="mt-6 flex flex-wrap gap-3">
-              <button className="btn-primary btn-lg" disabled={busy} onClick={submit}>{busy ? "Checking your payroll…" : "Check my payroll"}</button>
+              <button className="btn-primary btn-lg" disabled={busy || (matching && !read.lines.length)} onClick={submit}>{busy ? "Checking your payroll…" : "Check my payroll"}</button>
               <button className="btn-ghost" onClick={() => { setWb(null); setFile(null); }}>Wrong file, choose again</button>
               {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
             </div>
