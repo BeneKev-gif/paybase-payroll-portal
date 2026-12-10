@@ -86,7 +86,7 @@ export function hmrcDue(payDate: string) {
   return new Date(d.getFullYear(), m, 22).toISOString();
 }
 
-export function Dropzone({ onFiles, multiple, title, hint, accept }: { onFiles: (f: File[]) => void; multiple?: boolean; title: string; hint: string; accept: string }) {
+export function Dropzone({ onFiles, multiple, title, hint, accept, button }: { onFiles: (f: File[]) => void; multiple?: boolean; title: string; hint: string; accept: string; button?: string }) {
   return (
     <label
       onDragOver={(e) => { e.preventDefault(); e.currentTarget.dataset.drag = "1"; }}
@@ -96,6 +96,7 @@ export function Dropzone({ onFiles, multiple, title, hint, accept }: { onFiles: 
       <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><FileIcon className="h-6 w-6" /></span>
       <span className="mt-3 text-[15px] font-semibold text-ink">{title}</span>
       <span className="mt-1 text-sm text-slate-500">{hint}</span>
+      {button && <span className="btn-primary mt-4">{button}</span>}
       <input type="file" className="hidden" accept={accept} multiple={multiple} onChange={(e) => { const fs = [...(e.target.files ?? [])]; if (fs.length) onFiles(fs); e.target.value = ""; }} />
     </label>
   );

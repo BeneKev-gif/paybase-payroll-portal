@@ -855,7 +855,7 @@ app.post("/api/runs/:id/sage-summary", requireStaff, async (c) => {
 app.post("/api/runs/:id/send-for-approval", requireStaff, async (c) => {
   const run = await loadRun(c, c.req.param("id")!);
   if (!run) return c.json({ error: "Not found" }, 404);
-  if (run.status !== "processing") return c.json({ error: "This payroll isn't being processed" }, 409);
+  if (!["approved_for_processing", "processing"].includes(run.status)) return c.json({ error: "This payroll isn't at the Sage stage" }, 409);
   const body = z.object({ force: z.boolean().optional(), reason: z.string().optional() }).parse(await c.req.json().catch(() => ({})));
   // Don't let the client approve figures that don't tie to Sage, unless a named person records why.
   if (!run.reconciliation?.ok) {
@@ -864,6 +864,17 @@ app.post("/api/runs/:id/send-for-approval", requireStaff, async (c) => {
   }
   await c.get("db").update(documents).set({ visibleToClient: true }).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "report")));
   await setStatus(c, run, "awaiting_client_approval");
+  return c.json({ ok: true });
+});
+
+// Staff take a payroll back from the client before they approve it, e.g. to add or replace Sage's reports.
+app.post("/api/runs/:id/recall", requireStaff, async (c) => {
+  const run = await loadRun(c, c.req.param("id")!);
+  if (!run) return c.json({ error: "Not found" }, 404);
+  if (run.status !== "awaiting_client_approval" || run.clientApprovedAt) return c.json({ error: "Only a payroll the client hasn't approved yet can be taken back" }, 409);
+  await c.get("db").update(documents).set({ visibleToClient: false }).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "report")));
+  await setStatus(c, run, "processing");
+  await audit(c, "Taken back from the client to change Sage reports", { clientId: run.clientId, payRunId: run.id });
   return c.json({ ok: true });
 });
 

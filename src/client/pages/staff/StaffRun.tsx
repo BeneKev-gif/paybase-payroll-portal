@@ -74,7 +74,7 @@ export function StaffRun({ d, reload }: { d: any; reload: () => Promise<void> })
             <div className="card p-6">
               <h2 className="font-semibold">Waiting for {client.name} to approve</h2>
               <p className="mt-1 text-sm text-slate-600">Sent for approval. Due {dueShort(run.approveBy)} ({timeLeft(run.approveBy)}). If they say something isn't right, it shows up in Messages and on Today.</p>
-              <div className="mt-4 flex gap-2"><Link to={`/clients/${client.id}/messages`} className="btn-ghost">Message {client.name}</Link></div>
+              <div className="mt-4 flex flex-wrap gap-2"><Link to={`/clients/${client.id}/messages`} className="btn-ghost">Message {client.name}</Link><button className="btn-ghost" onClick={() => act("recall")}>Take it back to add or change Sage's reports</button></div>
             </div>
           )}
           {stage === 4 && (
@@ -258,7 +258,10 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
       const forClient: File[] = files.filter((f) => /\.pdf$/i.test(f.name));
       for (const f of files) {
         if (/\.pdf$/i.test(f.name)) continue;
-        const data = (await readWorkbook(f)).sheets[0].data;
+        if (/\.xls$/i.test(f.name)) { notes.push(`${f.name} is an old-style Excel file (.xls). In Sage or Excel, save it as .xlsx or CSV and add it again.`); continue; }
+        let data: any[][];
+        try { data = (await readWorkbook(f)).sheets[0].data; }
+        catch { notes.push(`${f.name} couldn't be opened. If it was opened and saved in Excel, export it from Sage again, or save it as CSV and add it again.`); continue; }
         // Our own import file dropped back in: say what goes where.
         if ((data[0] ?? []).map((x: unknown) => String(x ?? "").trim().toLowerCase()).join(",") === "employee reference,payment reference,hours,rate") {
           notes.push(`${f.name} is the file that goes into Sage (step a). Here, drop what comes out of Sage after the payroll is run: the Payment Summary Part 1 report and the payslips and payment report PDFs.`);
@@ -322,8 +325,8 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
       <div className="card p-6">
         <div className="eyebrow">c.</div>
         <h2 className="mb-3 font-semibold">Drop Sage's reports here</h2>
-        <Dropzone multiple accept=".xlsx,.csv,.txt,.pdf" onFiles={drop} title={busy ? "Checking every person…" : "Drop Sage's files at once, or click to choose"} hint="Payment Summary Part 1 (spreadsheet), Part 2, the bank file, and the PDFs the client signs off: payslips and the payment report" />
-        {msg.length > 0 && <ul className="mt-3 space-y-1 text-xs text-slate-600">{msg.map((m, k) => <li key={k}>{m}</li>)}</ul>}
+        <Dropzone multiple accept=".xlsx,.xls,.csv,.txt,.pdf" onFiles={drop} button={busy ? undefined : "Choose files"} title={busy ? "Checking every person…" : "Drag Sage's files here, or press Choose files"} hint="Payment Summary Part 1 (spreadsheet), Part 2, the bank file, and the PDFs the client signs off: payslips and the payment report" />
+        {msg.length > 0 && <ul className="mt-3 space-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm text-ink">{msg.map((m, k) => <li key={k}>{m}</li>)}</ul>}
         {rec && (
           <div className={`mt-4 rounded-xl p-4 text-sm ${rec.ok ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}>
             <div className="font-semibold">{rec.ok ? `All ${rec.rows.length} people match, to the penny` : `${bad} difference${bad > 1 ? "s" : ""} between Sage and what the client approved`}</div>
