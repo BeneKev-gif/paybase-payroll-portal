@@ -21,12 +21,22 @@ const isPdf = (f: File) => /\.pdf$/i.test(f.name) || f.type === "application/pdf
 const headingsOf = (d: Cell[][], hr: number) => (d[hr] ?? []).map((c, i) => [d[hr - 1]?.[i], c].filter((x) => x !== null && x !== undefined && String(x).trim()).join(" ").trim());
 
 /** Add new starters from checklist PDFs or a spreadsheet, checking and confirming each person in turn. */
-export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDone }: { clientId: string; staff: boolean; lateNote?: string; savedMap?: Partial<Record<StarterColumn, string>>; onClose: () => void; onDone: () => void }) {
+/** New people found in a payroll (hours) file: add them from their rows in that same file. */
+export type FromPayrollFile = { file: File; wb: ParsedWorkbook; idx: number; refs: string[]; seed: Partial<Record<StarterColumn, string>> };
+const refKey = (v: unknown) => String(v ?? "").trim().replace(/\.0+$/, "").toUpperCase();
+
+export function AddStarter({ clientId, staff, savedMap, lateNote, fromFile, onClose, onDone }: { clientId: string; staff: boolean; lateNote?: string; savedMap?: Partial<Record<StarterColumn, string>>; fromFile?: FromPayrollFile; onClose: () => void; onDone: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [at, setAt] = useState(-1);
   const [reading, setReading] = useState(0);
   const [manual, setManual] = useState(false);
-  const [sheet, setSheet] = useState<{ file: File; wb: ParsedWorkbook; idx: number; map: StarterColumnMap } | null>(null);
+  // From a payroll file: the employee number and name columns are already known from the hours layout.
+  const saved = fromFile ? { ...savedMap, ...fromFile.seed } : savedMap;
+  const [sheet, setSheet] = useState<{ file: File; wb: ParsedWorkbook; idx: number; map: StarterColumnMap } | null>(() => {
+    if (!fromFile) return null;
+    const d = fromFile.wb.sheets[fromFile.idx].data;
+    return { file: fromFile.file, wb: fromFile.wb, idx: fromFile.idx, map: matchStarterColumns(headingsOf(d, guessHeaderRow(d)), saved) };
+  });
   const [v, setV] = useState(blank);
   const [checked, setChecked] = useState(false);
   const [err, setErr] = useState("");
@@ -54,7 +64,7 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDon
       const wb = await readWorkbook(book);
       const idx = Math.max(0, wb.sheets.findIndex((s) => /starter|new|data entry/i.test(s.name)));
       const d = wb.sheets[idx].data;
-      setSheet({ file: book, wb, idx, map: matchStarterColumns(headingsOf(d, guessHeaderRow(d)), savedMap) });
+      setSheet({ file: book, wb, idx, map: matchStarterColumns(headingsOf(d, guessHeaderRow(d)), saved) });
       return;
     }
     const pdfs = files.filter(isPdf).slice(0, 50);
@@ -72,11 +82,19 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDon
   const sd = sheet ? sheet.wb.sheets[sheet.idx].data : [];
   const hr = useMemo(() => (sd.length ? guessHeaderRow(sd) : 0), [sd]);
   const headers = useMemo(() => headingsOf(sd, hr), [sd, hr]);
-  const sheetRows = sheet ? sd.map((cells, i) => ({ cells, rowNo: i + 1 })).slice(hr + 1)
-    .map((r) => ({ ...r, s: rowToStarter(r.cells, sheet.map) })).filter((r) => r.s.values.forename || r.s.values.surname) : [];
+  const wanted = useMemo(() => new Set(fromFile?.refs.map(refKey)), [fromFile]);
+  const sheetRows = useMemo(() => {
+    if (!sheet) return [];
+    const rows = sd.map((cells, i) => ({ cells, rowNo: i + 1 })).slice(hr + 1).map((r) => ({ ...r, s: rowToStarter(r.cells, sheet.map) }));
+    if (!fromFile) return rows.filter((r) => r.s.values.forename || r.s.values.surname);
+    // Payroll file: only the people not set up yet, once each (someone working at two sites has two rows).
+    const seen = new Set<string>();
+    return rows.filter((r) => { const k = refKey(r.s.values.employeeRef); if (!wanted.has(k) || seen.has(k)) return false; seen.add(k); return true; });
+  }, [sheet, sd, hr, fromFile, wanted]);
   const useSheet = async () => {
     if (!sheet) return;
-    api(`/clients/${clientId}/starter-columns`, { json: { columns: savedColumns(headers, sheet.map) } }).catch(() => {}); // remembered for next time
+    // Remembered for next time; a payroll file's layout is kept apart from the client's starter spreadsheet layout.
+    api(`/clients/${clientId}/starter-columns`, { json: { columns: savedColumns(headers, sheet.map), ...(fromFile ? { kind: "payrollFile" } : {}) } }).catch(() => {});
     const list: Item[] = sheetRows.map((r) => ({ name: `${r.s.values.forename} ${r.s.values.surname}`.trim(), c: r.s.checklist, v: r.s.values, state: "todo", row: { headers, cells: r.cells, rowNo: r.rowNo, map: sheet.map } }));
     setSheet(null); start(list);
   };
@@ -101,7 +119,7 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDon
   const fields = (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div><label className="label">{staff ? "Employee ref (Sage)" : "Employee number"}</label><input className="input" required {...f("employeeRef")} /></div>
+        <div><label className="label">{staff ? "Employee ref (Sage)" : "Employee number"}</label><input className="input read-only:bg-slate-50" required readOnly={!!fromFile} title={fromFile ? "Same number as in your payroll file, so their hours match up" : undefined} {...f("employeeRef")} /></div>
         <div className="hidden sm:block" />
         <div><label className="label">First names</label><input className="input" required {...f("forename")} /></div>
         <div><label className="label">Last name</label><input className="input" required {...f("surname")} /></div>
@@ -136,7 +154,7 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDon
   const mapped = (i: number) => STARTER_COLUMNS.find((c) => cur?.row?.map[c.key] === i)?.label;
 
   return (
-    <Modal wide={!!cur || !!sheet} title={items.length > 1 ? `Add new starters (${items.filter((x) => x.state === "added").length} of ${readable.length} added)` : "Add a new starter"} onClose={onClose}>
+    <Modal wide={!!cur || !!sheet} title={fromFile && !items.length ? "Add the new people from your payroll file" : items.length > 1 ? `Add new starters (${items.filter((x) => x.state === "added").length} of ${readable.length} added)` : "Add a new starter"} onClose={onClose}>
       {lateNote && <p className="mb-4 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">{lateNote}</p>}
       {progress}
       {cur ? (
@@ -168,8 +186,10 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDon
         </div>
       ) : sheet ? (
         <div className="space-y-4">
-          <p className="text-sm text-slate-600"><b>{sheet.file.name}</b>: check we've matched the columns right. We'll remember this for your next sheet.</p>
-          {sheet.wb.sheets.length > 1 && <select className="input max-w-xs" value={sheet.idx} onChange={(e) => { const idx = Number(e.target.value); const d = sheet.wb.sheets[idx].data; setSheet({ ...sheet, idx, map: matchStarterColumns(headingsOf(d, guessHeaderRow(d)), savedMap) }); }}>{sheet.wb.sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}</select>}
+          {fromFile
+            ? <p className="text-sm text-slate-600">We'll add the new people in <b>{sheet.file.name}</b> from their rows. Any other details in the file (date of birth, NI number, address, bank) are picked up too. Check we've matched the columns right; we'll remember it for next time.</p>
+            : <p className="text-sm text-slate-600"><b>{sheet.file.name}</b>: check we've matched the columns right. We'll remember this for your next sheet.</p>}
+          {!fromFile && sheet.wb.sheets.length > 1 && <select className="input max-w-xs" value={sheet.idx} onChange={(e) => { const idx = Number(e.target.value); const d = sheet.wb.sheets[idx].data; setSheet({ ...sheet, idx, map: matchStarterColumns(headingsOf(d, guessHeaderRow(d)), saved) }); }}>{sheet.wb.sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}</select>}
           <div className="grid gap-3 md:grid-cols-3">
             {STARTER_COLUMNS.map((c) => (
               <div key={c.key}><label className="label">{c.label}</label>
@@ -179,16 +199,16 @@ export function AddStarter({ clientId, staff, savedMap, lateNote, onClose, onDon
             ))}
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-slate-600">{sheetRows.length} {sheetRows.length === 1 ? "person" : "people"} found. You'll check each one next.</span>
-            <div className="flex gap-2"><button className="btn-ghost" onClick={() => setSheet(null)}>Back</button><button className="btn-primary" disabled={!sheetRows.length || sheet.map.employeeRef === undefined} onClick={useSheet}>{sheet.map.employeeRef === undefined ? "Match the employee number column" : `Check ${sheetRows.length} starter${sheetRows.length === 1 ? "" : "s"}`}</button></div>
+            <span className="text-sm text-slate-600">{fromFile && sheetRows.length < wanted.size ? `${sheetRows.length} of ${wanted.size} new people found with these columns. ` : `${sheetRows.length} ${fromFile ? "new " : ""}${sheetRows.length === 1 ? "person" : "people"} found. `}You'll check each one next.</span>
+            <div className="flex gap-2"><button className="btn-ghost" onClick={() => (fromFile ? onClose() : setSheet(null))}>{fromFile ? "Cancel" : "Back"}</button><button className="btn-primary" disabled={!sheetRows.length || sheet.map.employeeRef === undefined} onClick={useSheet}>{sheet.map.employeeRef === undefined ? "Match the employee number column" : `Check ${sheetRows.length} starter${sheetRows.length === 1 ? "" : "s"}`}</button></div>
           </div>
         </div>
       ) : done ? (
         <div className="space-y-3 text-sm">
-          <p className="font-semibold">{items.filter((x) => x.state === "added").length} added.</p>
+          <p className="font-semibold">{items.filter((x) => x.state === "added").length} added.{fromFile ? " Anything still missing for them is listed on People, where you can fill it in now or later." : ""}</p>
           {items.filter((x) => x.error).length > 0 && <div className="rounded-lg bg-amber-50 p-3 text-amber-900"><p className="font-semibold">These couldn't be read, so add them by typing the details:</p><ul className="mt-1 list-disc pl-5">{items.filter((x) => x.error).map((x) => <li key={x.name}>{x.name}: {x.error}</li>)}</ul></div>}
           {items.some((x) => x.state === "skipped" && !x.error) && <p className="text-slate-600">Skipped: {items.filter((x) => x.state === "skipped" && !x.error).map((x) => x.name).join(", ")}</p>}
-          <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => { setItems([]); setAt(-1); setManual(true); }}>Type one in</button><button className="btn-primary" onClick={onClose}>Done</button></div>
+          <div className="flex justify-end gap-2">{!fromFile && <button className="btn-ghost" onClick={() => { setItems([]); setAt(-1); setManual(true); }}>Type one in</button>}<button className="btn-primary" onClick={onClose}>Done</button></div>
         </div>
       ) : manual ? fields : reading ? (
         <div className="rounded-2xl border-2 border-dashed border-brand-300 bg-brand-50/40 px-6 py-8 text-center text-sm text-slate-600">Reading {reading} checklist{reading > 1 ? "s" : ""}…</div>

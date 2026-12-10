@@ -66,6 +66,8 @@ export type HolidayRule =
 export interface ClientConfig {
   /** Column headings the client confirmed for new-starter spreadsheets (see engine/starterSheet). */
   starterColumns?: Record<string, string>;
+  /** Same, for the extra starter details in the client's payroll (hours) file, when new people are added from it. */
+  payrollFileStarterColumns?: Record<string, string>;
   clientName: string;
   payFrequency: "weekly" | "fortnightly" | "four-weekly" | "monthly";
   mapping: ColumnMapping;

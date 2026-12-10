@@ -6,6 +6,7 @@ import { readWorkbook, type ParsedWorkbook } from "../../components/sheet";
 import { ChecklistAnswers, ChecklistDrop } from "../../components/StarterChecklist";
 import type { StarterChecklist } from "../../../engine/starterChecklist";
 import { Documents } from "../../components/runParts";
+import { AddStarter } from "../../components/AddStarter";
 import { Messages } from "../../components/Messages";
 import { Deadline, Dropzone, Tick, Tracker, clientStep, dayLong, dayShort, dm, dueShort, hmrcDue, periodName, periodWord } from "../../components/journey";
 import { applyMapping, guessHeaderRow, suggestColumns } from "../../../engine/mapping";
@@ -48,11 +49,14 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
   // The client can match their own columns; saved to their settings so next time it just reads.
   const [cols, setCols] = useState<Record<string, string>>(client.config.mapping.columns);
   const [matching, setMatching] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [notNew, setNotNew] = useState(false);
+  const loadStaff = () => api(`/clients/${client.id}/employees`).then(setStaffList).catch(() => setStaffList([]));
   const mapping = { ...client.config.mapping, columns: cols };
-  useEffect(() => { api(`/clients/${client.id}/employees`).then(setStaffList).catch(() => setStaffList([])); }, [client.id]);
+  useEffect(() => { loadStaff(); }, [client.id]);
 
   const pick = async (f: File) => {
-    setErr(""); setFile(f); setWb(null);
+    setErr(""); setFile(f); setWb(null); setNotNew(false);
     try {
       const w = await readWorkbook(f);
       // Spreadsheets often carry scratch tabs: choose the sheet where the most pay lines can be read.
@@ -67,7 +71,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
     const t = runTotals(lines);
     const refs = new Set(lines.map((l) => l.employeeRef));
     const known = new Map(staffList.map((e) => [e.employeeRef, e]));
-    const newPeople = [...refs].filter((r) => !known.has(r)).map((r) => { const l = lines.find((x) => x.employeeRef === r)!; return `${l.forename} ${l.surname}`.trim() || r; });
+    const newPeople = [...refs].filter((r) => !known.has(r)).map((r) => { const l = lines.find((x) => x.employeeRef === r)!; return { ref: r, name: `${l.forename} ${l.surname}`.trim() || r }; });
     const missing = staffList.filter((e) => !e.leaveDate && !refs.has(e.employeeRef)).map((e) => `${e.forename} ${e.surname}`);
     const hours = lines.reduce((a, l) => a + l.basicHours + l.overtimeHours, 0);
     return { lines, t, people: refs.size, hours, newPeople, missing };
@@ -141,11 +145,22 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
                   <Fig label="Hours worked" value={read.hours.toLocaleString("en-GB", { maximumFractionDigits: 2 })} />
                   <Fig label="Gross pay" value={gbp(read.t.gross)} />
                 </div>
-                {(read.newPeople.length > 0 || read.missing.length > 0) && (
+                {read.newPeople.length > 0 && !notNew && (
+                  <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+                    <div className="font-semibold text-amber-900">{read.newPeople.length === 1 ? "1 person in this file isn't set up yet" : `${read.newPeople.length} people in this file aren't set up yet`}</div>
+                    <p className="mt-1 text-amber-900">{read.newPeople.map((p) => `${p.name} (${p.ref})`).join(", ")}</p>
+                    <p className="mt-2 font-medium text-slate-800">Do you want to add {read.newPeople.length === 1 ? "them" : "them all"} as new employees from this file?</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button className="btn-primary" onClick={() => setAdding(true)}>Yes, add {read.newPeople.length === 1 ? "them" : `these ${read.newPeople.length}`} as new employees</button>
+                      <button className="btn-ghost" onClick={() => setNotNew(true)}>No, the employee numbers are wrong</button>
+                    </div>
+                  </div>
+                )}
+                {notNew && read.newPeople.length > 0 && <p className="mt-5 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">Correct the employee {read.newPeople.length === 1 ? "number" : "numbers"} in your spreadsheet and choose it again, or carry on and we'll flag {read.newPeople.length === 1 ? "it" : "them"} on the next screen.</p>}
+                {read.missing.length > 0 && (
                   <div className="mt-5 rounded-xl bg-slate-50 p-4 text-sm">
                     <div className="mb-1.5 font-semibold">Compared with your staff list</div>
                     <ul className="space-y-1 text-slate-600">
-                      {read.newPeople.length > 0 && <li>{read.newPeople.length} new {read.newPeople.length === 1 ? "person" : "people"}: {read.newPeople.join(", ")}. We'll ask for their details next.</li>}
                       {read.missing.length > 0 && <li>{read.missing.length} {read.missing.length === 1 ? "person" : "people"} not on this sheet: {read.missing.slice(0, 6).join(", ")}{read.missing.length > 6 ? ` and ${read.missing.length - 6} more` : ""}. We'll ask you about {read.missing.length === 1 ? "them" : "each"} next.</li>}
                     </ul>
                   </div>
@@ -166,6 +181,11 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
         )}
         {err && !wb && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
       </div>
+      {adding && file && wb && read && (
+        <AddStarter clientId={client.id} staff={false} savedMap={client.config?.payrollFileStarterColumns}
+          fromFile={{ file, wb, idx: sheetIdx, refs: read.newPeople.map((p) => p.ref), seed: { employeeRef: cols.employeeRef, forename: cols.forename, surname: cols.surname } }}
+          onClose={() => { setAdding(false); loadStaff(); }} onDone={loadStaff} />
+      )}
       <aside className="card h-fit p-5 text-sm">
         <h3 className="font-semibold">What happens to my file?</h3>
         <p className="mt-2 text-slate-600">Only you and {bureau()} can see it. We check it against your staff records and minimum wage rules, then show you anything that needs a decision.</p>

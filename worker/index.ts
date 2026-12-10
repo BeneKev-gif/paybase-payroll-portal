@@ -445,8 +445,9 @@ app.post("/api/clients/:id/hours-columns", async (c) => {
 app.post("/api/clients/:id/starter-columns", async (c) => {
   const cl = await loadClient(c, c.req.param("id")!);
   if (!cl) return c.json({ error: "Not found" }, 404);
-  const { columns } = z.object({ columns: z.record(z.string().max(40), z.string().max(120)) }).parse(await c.req.json());
-  await c.get("db").update(clients).set({ config: { ...(cl.config as object), starterColumns: columns } as typeof cl.config }).where(eq(clients.id, cl.id));
+  const { columns, kind } = z.object({ columns: z.record(z.string().max(40), z.string().max(120)), kind: z.enum(["starterSheet", "payrollFile"]).optional() }).parse(await c.req.json());
+  const key = kind === "payrollFile" ? "payrollFileStarterColumns" : "starterColumns";
+  await c.get("db").update(clients).set({ config: { ...(cl.config as object), [key]: columns } as unknown as typeof cl.config }).where(eq(clients.id, cl.id));
   return c.json({ ok: true });
 });
 
