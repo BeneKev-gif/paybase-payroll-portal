@@ -4,6 +4,7 @@ import { api, date, gbp } from "../api";
 import { useSession } from "../session";
 import { waitingOnClient } from "../../engine/answers";
 import { cutoffAt, missingEmployeeInfo } from "../../engine/employeeInfo";
+import { bureau } from "../brand";
 import { Deadline, Tracker, clientStep, dayLong, dayShort, dm, dueShort, periodName, periodWord, timeLeft } from "../components/journey";
 
 /** Client home: one next step, said plainly, with the deadline. Everything else is secondary. */
@@ -130,7 +131,7 @@ export function ClientHome() {
           )}
           <div className="card p-5">
             <h3 className="font-semibold">Latest message</h3>
-            {latest ? <p className="mt-2 text-sm text-slate-600"><span className="font-medium text-ink">{latest.authorName}, Ark Benefits:</span> {latest.body.length > 160 ? `${latest.body.slice(0, 160)}…` : latest.body}</p> : <p className="mt-2 text-sm text-slate-500">No messages yet.</p>}
+            {latest ? <p className="mt-2 text-sm text-slate-600"><span className="font-medium text-ink">{latest.authorName}, {bureau()}:</span> {latest.body.length > 160 ? `${latest.body.slice(0, 160)}…` : latest.body}</p> : <p className="mt-2 text-sm text-slate-500">No messages yet.</p>}
             <Link className="mt-3 inline-block text-sm font-semibold text-brand-600" to={`/clients/${user?.clientId}/messages`}>{latest ? "Reply" : "Send a message"}</Link>
           </div>
         </aside>

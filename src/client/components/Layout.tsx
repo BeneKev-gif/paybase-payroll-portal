@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useSession } from "../session";
+import { BUREAU_NAME } from "../brand";
 import { api } from "../api";
 
 export function Logo({ dark }: { dark?: boolean }) {
@@ -37,7 +38,7 @@ export function Layout() {
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-6 px-6 py-3.5">
           <div className="flex items-center gap-3">
             <Logo dark={staff} />
-            <span className={`border-l pl-3 text-sm ${staff ? "border-white/20 text-teal-100/80" : "border-slate-200 text-slate-600"}`}>{staff ? "Ark Benefits bureau" : clientName}</span>
+            <span className={`border-l pl-3 text-sm ${staff ? "border-white/20 text-teal-100/80" : "border-slate-200 text-slate-600"}`}>{staff ? (BUREAU_NAME || "Payroll bureau") : clientName}</span>
           </div>
           <nav className="flex flex-grow flex-wrap gap-1">
             <NavLink to="/" end className={link}>{staff ? "Today" : "Home"}</NavLink>

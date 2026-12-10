@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "paybase-payroll-portal",
   "main": "worker/index.ts",
-  // Ark Benefits Cloudflare account (not secret: it appears in every dashboard address).
+  // The bureau's Cloudflare account (not secret: it appears in every dashboard address).
   "account_id": "8db237770509dee307250505c3cb1e59",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],

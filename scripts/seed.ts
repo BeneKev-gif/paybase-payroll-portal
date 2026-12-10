@@ -21,7 +21,7 @@ const CLIENT_ID = "00000000-0000-4000-8000-00000000d3b0";
 out.push(`INSERT INTO clients (id, name, config, created_at) VALUES (${q(CLIENT_ID)}, 'Demo Bistro', ${q(JSON.stringify({ ...BEAST_PRESET, clientName: "Demo Bistro" }))}, ${now}) ON CONFLICT(id) DO NOTHING;`);
 
 for (const u of [
-  { id: "00000000-0000-4000-8000-0000000057a1", email: "staff@example.com", name: "Jordan (Ark Benefits demo)", role: "staff", clientId: null, pw: staffPw },
+  { id: "00000000-0000-4000-8000-0000000057a1", email: "staff@example.com", name: "Jordan (payroll team demo)", role: "staff", clientId: null, pw: staffPw },
   { id: "00000000-0000-4000-8000-00000000c11e", email: "client@example.com", name: "Sam (Demo Bistro)", role: "client", clientId: CLIENT_ID, pw: clientPw },
 ]) {
   const hash = await hashPassword(u.pw);

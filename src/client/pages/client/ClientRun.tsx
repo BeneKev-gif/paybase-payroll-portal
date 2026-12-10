@@ -10,6 +10,7 @@ import { Messages } from "../../components/Messages";
 import { Deadline, Dropzone, Tick, Tracker, clientStep, dayLong, dayShort, dm, dueShort, hmrcDue, periodName, periodWord } from "../../components/journey";
 import { applyMapping } from "../../../engine/mapping";
 import { totals as runTotals } from "../../../engine/checks";
+import { bureau } from "../../brand";
 import { answersFor, waitingOnClient, type ClientAnswer } from "../../../engine/answers";
 
 /** The client sees one screen per stage: send hours, sort flagged items, wait, approve, done. */
@@ -139,7 +140,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
       </div>
       <aside className="card h-fit p-5 text-sm">
         <h3 className="font-semibold">What happens to my file?</h3>
-        <p className="mt-2 text-slate-600">Only you and your payroll team at Ark Benefits can see it. We check it against your staff records and minimum wage rules, then show you anything that needs a decision.</p>
+        <p className="mt-2 text-slate-600">Only you and {bureau()} can see it. We check it against your staff records and minimum wage rules, then show you anything that needs a decision.</p>
         <p className="mt-2 text-slate-600">Nothing goes to payroll until you've sorted those and sent it.</p>
       </aside>
     </div>
@@ -449,7 +450,7 @@ function Approve({ d, reload }: { d: any; reload: () => Promise<void> }) {
                   <label className="label">What isn't right?</label>
                   <textarea className="input h-24" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Maria's tronc looks too low" autoFocus />
                   <div className="mt-3 flex gap-2">
-                    <button className="btn-primary" disabled={busy || q.trim().length < 3} onClick={() => act(async () => { await api(`/runs/${run.id}/query`, { json: { body: q } }); setSent(true); })}>Send to Ark Benefits</button>
+                    <button className="btn-primary" disabled={busy || q.trim().length < 3} onClick={() => act(async () => { await api(`/runs/${run.id}/query`, { json: { body: q } }); setSent(true); })}>Send to {bureau()}</button>
                     <button className="btn-ghost" onClick={() => setQuerying(false)}>Cancel</button>
                   </div>
                 </div>
