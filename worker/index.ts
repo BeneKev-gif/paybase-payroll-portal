@@ -306,8 +306,12 @@ app.post("/api/issues/:id/starter", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Staff add a new starter, usually from a starter checklist the client emailed in. Bank details are optional here. */
-app.post("/api/clients/:id/employees/starter", requireStaff, async (c) => {
+/**
+ * Add a new starter outside a pay run (staff, or the client themselves), usually from their starter checklist.
+ * Only creates someone new: nobody can change an existing employee here. Bank details are optional and are held back
+ * from payment until the bureau has confirmed them by phone.
+ */
+app.post("/api/clients/:id/employees/starter", async (c) => {
   const clientId = c.req.param("id")!;
   const cl = await loadClient(c, clientId);
   if (!cl) return c.json({ error: "Not found" }, 404);
@@ -324,7 +328,7 @@ app.post("/api/clients/:id/employees/starter", requireStaff, async (c) => {
   if (ni && !/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/.test(ni)) return c.json({ error: "That NI number doesn't look right (e.g. AB123456C)" }, 400);
   const db = c.get("db");
   const [exists] = await db.select({ id: employees.id }).from(employees).where(and(eq(employees.clientId, clientId), eq(employees.employeeRef, body.employeeRef)));
-  if (exists) return c.json({ error: `Employee ${body.employeeRef} already exists` }, 409);
+  if (exists) return c.json({ error: `Employee ${body.employeeRef} already exists. ${c.get("user").role === "client" ? "Message us to change their details." : ""}`.trim() }, 409);
   let pdf: Record<string, string>;
   try { pdf = await storeChecklistPdf(c, clientId, null, body.employeeRef, req.file); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   const u = c.get("user");

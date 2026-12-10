@@ -5,7 +5,7 @@ import { Modal } from "./ui";
 import { ChecklistAnswers, ChecklistDrop, PdfPages } from "./StarterChecklist";
 
 /** Staff: add a new starter, usually from a starter checklist the client emailed in. The PDF sits beside the form. */
-export function AddStarter({ clientId, onClose, onDone }: { clientId: string; onClose: () => void; onDone: () => void }) {
+export function AddStarter({ clientId, staff, onClose, onDone }: { clientId: string; staff: boolean; onClose: () => void; onDone: () => void }) {
   const [pdf, setPdf] = useState<{ file: File; c: StarterChecklist } | null>(null);
   const [manual, setManual] = useState(false);
   const [v, setV] = useState({ employeeRef: "", forename: "", surname: "", dateOfBirth: "", niNumber: "", startDate: "", sortCode: "", accountNumber: "" });
@@ -30,7 +30,7 @@ export function AddStarter({ clientId, onClose, onDone }: { clientId: string; on
   const fields = (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div><label className="label">Employee ref (Sage)</label><input className="input" required {...f("employeeRef")} /></div>
+        <div><label className="label">{staff ? "Employee ref (Sage)" : "Employee number"}</label><input className="input" required {...f("employeeRef")} /></div>
         <div className="hidden sm:block" />
         <div><label className="label">First names</label><input className="input" required {...f("forename")} /></div>
         <div><label className="label">Last name</label><input className="input" required {...f("surname")} /></div>
@@ -41,7 +41,7 @@ export function AddStarter({ clientId, onClose, onDone }: { clientId: string; on
         <div><label className="label">Sort code (optional)</label><input className="input" inputMode="numeric" {...f("sortCode")} /></div>
         <div><label className="label">Account number (optional)</label><input className="input" inputMode="numeric" {...f("accountNumber")} /></div>
       </div>
-      {(v.sortCode || v.accountNumber) && <p className="text-xs text-amber-800">Bank details entered here are held back from payment until someone phones the employee to confirm them.</p>}
+      {(v.sortCode || v.accountNumber || !staff) && <p className="text-xs text-amber-800">{staff ? "Bank details entered here are held back from payment until someone phones the employee to confirm them." : "We phone the employee to confirm bank details before we pay them."}</p>}
       {pdf && <ChecklistAnswers c={pdf.c} />}
       {pdf && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={checked} onChange={(e) => setChecked(e.target.checked)} /><span>I've checked every detail against the checklist on the left.</span></label>}
       {err && <p className="text-sm text-rose-600">{err}</p>}

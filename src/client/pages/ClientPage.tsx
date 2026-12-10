@@ -88,9 +88,9 @@ function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
       <div className="flex items-center justify-between gap-3">
         <input className="input max-w-xs" placeholder="Search employees" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="text-sm text-slate-500">{rows.length} employees · {rows.filter((r) => missing(r).length).length} with missing details</div>
-        {staff && <div className="flex gap-2"><button className="btn-ghost" onClick={() => setAdding(true)}>Add new starter</button><button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button></div>}
+        <div className="flex gap-2"><button className={staff ? "btn-ghost" : "btn-primary"} onClick={() => setAdding(true)}>Add new starter</button>{staff && <button className="btn-primary" onClick={() => setImporting(true)}>Import employees</button>}</div>
       </div>
-      {adding && <AddStarter clientId={clientId} onClose={() => setAdding(false)} onDone={load} />}
+      {adding && <AddStarter clientId={clientId} staff={staff} onClose={() => setAdding(false)} onDone={load} />}
       {importing && <EmployeeImport clientId={clientId} onDone={() => { setImporting(false); load(); }} onCancel={() => setImporting(false)} />}
       <div className="card overflow-x-auto">
         <table className="w-full whitespace-nowrap">
@@ -104,7 +104,7 @@ function Employees({ clientId, staff }: { clientId: string; staff: boolean }) {
             </tr>))}</tbody>
         </table>
       </div>
-      {!staff && <p className="text-xs text-slate-500">To add a starter or change bank details, send us a message. Bank detail changes are always verified by the bureau before they are used.</p>}
+      {!staff && <p className="text-xs text-slate-500">To change an existing employee's details or bank account, send us a message. Bank detail changes are always verified by the bureau before they are used.</p>}
     </div>
   );
 }
