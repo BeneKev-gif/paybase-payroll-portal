@@ -723,6 +723,26 @@ app.post("/api/issues/:id/resolve", async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * Staff: sign off many items of the same kind at once, with one recorded reason (e.g. "135 people have no bank
+ * details"). Never for things that need a per-person check: new starters, client-supplied bank details, minimum wage.
+ */
+const NO_BULK_SIGNOFF = ["BANK_UNVERIFIED", "NOT_IN_MASTER", "NMW_BREACH", "NMW_AGE_UNKNOWN"];
+app.post("/api/runs/:id/signoff-many", requireStaff, async (c) => {
+  const { ids, reason } = z.object({ ids: z.array(z.string()).min(1).max(2000), reason: z.string().trim().min(5).max(500) }).parse(await c.req.json());
+  const run = await loadRun(c, c.req.param("id")!);
+  if (!run) return c.json({ error: "Not found" }, 404);
+  if (["processing", "awaiting_client_approval", "completed"].includes(run.status)) return c.json({ error: "Payroll is already being processed" }, 409);
+  const want = new Set(ids);
+  const list = (await currentIssues(c, run)).filter((i: any) => want.has(i.id) && i.status === "open" && !NO_BULK_SIGNOFF.includes(i.code));
+  const u = c.get("user");
+  for (let k = 0; k < list.length; k += 90)
+    await c.get("db").update(issues).set({ status: "signed_off", resolution: reason, resolvedBy: `${u.name} (${u.role})`, resolvedAt: new Date() })
+      .where(inArray(issues.id, list.slice(k, k + 90).map((i: any) => i.id)));
+  await audit(c, `${list.length} items signed off together: ${[...new Set(list.map((i: any) => i.code))].join(", ")}`, { clientId: run.clientId, payRunId: run.id }, { reason, refs: list.map((i: any) => i.employeeRef) });
+  return c.json({ ok: true, signedOff: list.length });
+});
+
 /** Client: "Run final payroll". Only when every item the client can clear is fixed or accepted. */
 app.post("/api/runs/:id/submit", async (c) => {
   const run = await loadRun(c, c.req.param("id")!);

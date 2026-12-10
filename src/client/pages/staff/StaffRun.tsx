@@ -13,6 +13,9 @@ import { waitingOnClient } from "../../../engine/answers";
 
 const STARTER_CODES = ["NOT_IN_MASTER", "BANK_UNVERIFIED"];
 const LAYOUT_CODES = ["MAPPED_COLUMN_MISSING", "HEADER_NOT_FOUND"];
+/** Items that always need checking one person at a time (phone check, starter details, minimum wage). */
+const ONE_BY_ONE = ["BANK_UNVERIFIED", "NOT_IN_MASTER", "NMW_BREACH", "NMW_AGE_UNKNOWN"];
+const KIND_LABEL: Record<string, string> = { MISSING_BANK: "have no bank details", MISSING_DOB: "have no date of birth", MISSING_NI: "have no NI number", BAD_NI: "have an NI number that looks wrong", BAD_BANK_FORMAT: "have bank details of the wrong length", EMPLOYEES_NOT_IN_FILE: "aren't in this payroll" };
 
 const STAGES = ["Client data checked", "Must-fixes signed off", "Process in Sage", "Client approves", "Pay and close"];
 const HEADINGS = ["With the client", "Sign off and approve", "Process in Sage", "Waiting for client approval", "Pay and close"];
@@ -154,7 +157,15 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
   const { issues } = d;
   const [modal, setModal] = useState<any>(null);
   const [matching, setMatching] = useState(false);
+  const [bulk, setBulk] = useState<null | { code: string; ids: string[]; n: number }>(null);
   const open = issues.filter((i: any) => i.status === "open" && i.severity !== "info");
+  // Three or more of the same kind become one item with "Sign off all"; the per-person checks stay one by one.
+  const byCode = new Map<string, any[]>();
+  for (const i of open) byCode.set(i.code, [...(byCode.get(i.code) ?? []), i]);
+  const grouped = [...byCode.entries()].filter(([code, l]) => l.length >= 3 && !ONE_BY_ONE.includes(code) && !LAYOUT_CODES.includes(code));
+  const groupedCodes = new Set(grouped.map(([code]) => code));
+  const singles = open.filter((i: any) => !groupedCodes.has(i.code));
+  const nameOf = (i: any) => /\(([^)]+)\)/.exec(i.title)?.[1] ?? i.employeeRef ?? i.title;
   const answered = issues.filter((i: any) => i.clientAnswer);
   return (
     <>
@@ -162,7 +173,19 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
         <h2 className="font-semibold">{open.length ? `${open.length} item${open.length > 1 ? "s" : ""} for you to sign off` : "Nothing left to sign off"}</h2>
         <p className="mt-1 text-sm text-slate-600">The client has sent it. Each sign-off records who, when and why.</p>
         <div className="mt-4 space-y-3">
-          {open.map((i: any) => (
+          {grouped.map(([code, l]) => (
+            <div key={code} className="rounded-xl border border-slate-200 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0"><div className="font-semibold">{l.length} people {KIND_LABEL[code] ?? `: ${l[0].title}`}</div>
+                  <p className="mt-0.5 text-sm text-slate-600">{l[0].detail}</p>
+                  <details className="mt-1 text-sm"><summary className="cursor-pointer text-slate-500">Show who</summary><p className="mt-1 text-slate-600">{l.map(nameOf).join(", ")}</p></details>
+                  {l.some((i: any) => i.clientAnswer) && <p className="mt-2 text-sm text-brand-700">Client: {l.find((i: any) => i.clientAnswer).clientAnswer}</p>}
+                </div>
+                <button className="btn-primary" onClick={() => setBulk({ code, ids: l.map((i: any) => i.id), n: l.length })}>Sign off all {l.length}</button>
+              </div>
+            </div>
+          ))}
+          {singles.map((i: any) => (
             <div key={i.id} className="rounded-xl border border-slate-200 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0"><div className="font-semibold">{i.title}</div><p className="mt-0.5 text-sm text-slate-600">{i.detail}</p>
@@ -187,6 +210,7 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
           <ul className="mt-2 space-y-1 text-slate-600">{answered.map((i: any) => <li key={i.id}><span className="text-ink">{i.title}:</span> {i.clientAnswer}, {i.clientAnswerBy}</li>)}</ul>
         </details>
       )}
+      {bulk && <ReasonModal title={`Sign off all ${bulk.n}`} help={`${bulk.n} people ${KIND_LABEL[bulk.code] ?? "share this item"}. One reason is recorded against each of them in the audit trail, e.g. "New starters: bank details to be collected by phone before pay day".`} cta={`Sign off all ${bulk.n}`} onClose={() => setBulk(null)} onSubmit={async (reason) => { await api(`/runs/${d.run.id}/signoff-many`, { json: { ids: bulk.ids, reason } }); await reload(); }} />}
       {matching && <RereadFile run={d.run} client={d.client} docs={d.documents} onClose={() => setMatching(false)} onDone={reload} />}
       {modal && STARTER_CODES.includes(modal.code) && <StarterSignOff issue={modal} queue={issues.filter((i: any) => i.status === "open" && STARTER_CODES.includes(i.code))} onClose={() => setModal(null)} onDone={reload} />}
       {modal && !STARTER_CODES.includes(modal.code) && <ReasonModal title="Bureau sign-off" help={["BANK_UNVERIFIED", "NOT_IN_MASTER"].includes(modal.code) ? `"${modal.title}". Call the employee on a number you already hold and confirm the sort code and account number. Signing off records you as the person who verified them.` : `"${modal.title}". Record why it is safe to proceed. This is the bureau's compliance record.`} cta="Sign off" onClose={() => setModal(null)} onSubmit={async (reason) => { await api(`/issues/${modal.id}/resolve`, { json: { action: "signoff", reason } }); await reload(); }} />}
