@@ -56,6 +56,8 @@ export class ReportFormatError extends Error {}
 // ---------------------------------------------------------------- Employee Details - Personal
 
 export interface SageEmployeeRecord {
+  /** Sage's own reference, when the report also shows a different works number (which becomes employeeRef). */
+  sageRef?: string;
   employeeRef: string;
   forename: string;
   surname: string;
@@ -84,6 +86,7 @@ export function parseSageEmployeeDetails(sheet: Sheet): SageEmployeeRecord[] {
     freq: ["Pay Frequency"],
     start: ["Start Date"],
     method: ["Pay Method"],
+    works: ["Works Number", "Works No", "Works No."],
   }, ["ref", "name", "dob", "ni"]);
   if (!found) throw new ReportFormatError("This does not look like the Sage Employee Details report: no row with Employee Reference, Name, Date of Birth and NI Number.");
   const { headerRow, cols } = found;
@@ -94,8 +97,12 @@ export function parseSageEmployeeDetails(sheet: Sheet): SageEmployeeRecord[] {
     const full = str(row[cols.name]).replace(/\s+/g, " ");
     const parts = full.split(" ");
     const get = (k: string) => (k in cols ? str(row[cols[k]]) || null : null);
+    // Some Sage companies number people themselves (1, 2, 3...) and keep the client's number as the works number.
+    // Then the client's number is the one the portal goes by, and Sage's reference is kept for the import file.
+    const works = "works" in cols ? ref(row[cols.works]) : "";
     out.push({
-      employeeRef: r,
+      employeeRef: works || r,
+      ...(works && works !== r ? { sageRef: r } : {}),
       forename: parts[0] ?? "",
       surname: parts.slice(1).join(" "),
       dateOfBirth: toIsoDate(row[cols.dob]),

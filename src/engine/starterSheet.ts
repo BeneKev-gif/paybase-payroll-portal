@@ -1,3 +1,4 @@
+import { canonicalRef } from "./money";
 /**
  * New starters from a spreadsheet (one row per person). Columns are matched by their heading, and a client's
  * confirmed matches are saved so their next sheet needs no setup. Each row then goes through the same
@@ -12,15 +13,15 @@ export type StarterColumn =
   | "address1" | "address2" | "town" | "postcode" | "statement" | "studentLoan" | "sortCode" | "accountNumber";
 
 export const STARTER_COLUMNS: { key: StarterColumn; label: string; syn: string[] }[] = [
-  { key: "employeeRef", label: "Employee number", syn: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "payrollnumber", "worksnumber", "worksno", "candidateid", "workerid", "staffid", "employeeid", "ref", "reference", "id"] },
+  { key: "employeeRef", label: "Employee number", syn: ["personnelref", "personnelno", "paycode", "employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "payrollnumber", "worksnumber", "worksno", "candidateid", "workerid", "staffid", "employeeid", "ref", "reference", "id"] },
   { key: "forename", label: "First name(s)", syn: ["forename", "forenames", "firstname", "firstnames", "givenname"] },
   { key: "surname", label: "Last name", syn: ["surname", "lastname", "familyname"] },
   { key: "fullName", label: "Full name (if no separate first and last name)", syn: ["name", "fullname", "employeename", "candidate", "candidatename", "workername", "staffname", "employee"] },
   { key: "dateOfBirth", label: "Date of birth", syn: ["dateofbirth", "dob", "birthdate"] },
   { key: "niNumber", label: "NI number", syn: ["ninumber", "nino", "ni", "nationalinsurancenumber", "nationalinsurance", "nino"] },
-  { key: "startDate", label: "Start date", syn: ["startdate", "starterdate", "employmentstartdate", "datestarted", "workstartdate", "datejoined", "joiningdate"] },
+  { key: "startDate", label: "Start date", syn: ["startdate", "starterdate", "employmentstart", "employmentstartdate", "datestarted", "workstartdate", "datejoined", "joiningdate"] },
   { key: "gender", label: "Gender", syn: ["gender", "sex"] },
-  { key: "address1", label: "Address line 1", syn: ["address", "address1", "addressline1", "homeaddress", "street"] },
+  { key: "address1", label: "Address line 1", syn: ["address", "address1", "addressline1", "addressdetails", "homeaddress", "street"] },
   { key: "address2", label: "Address line 2", syn: ["address2", "addressline2"] },
   { key: "town", label: "Town", syn: ["town", "city", "towncity", "address3", "addressline3"] },
   { key: "postcode", label: "Postcode", syn: ["postcode", "postalcode", "zip"] },
@@ -114,7 +115,7 @@ export function rowToStarter(row: Cell[], m: StarterColumnMap): StarterRow {
   if (!dob && m.dateOfBirth !== undefined) w.push("No date of birth.");
   return {
     values: {
-      employeeRef: str("employeeRef"), forename, surname, dateOfBirth: dob ?? "", niNumber: ni, startDate: start ?? "",
+      employeeRef: canonicalRef(str("employeeRef")), forename, surname, dateOfBirth: dob ?? "", niNumber: ni, startDate: start ?? "",
       sortCode: sc ? sc.padStart(6, "0") : "", accountNumber: acc ? acc.padStart(8, "0") : "",
     },
     checklist: {

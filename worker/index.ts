@@ -9,7 +9,8 @@ import { canAccessClient, endSession, requireStaff, requireUser, startSession, v
 import type { AppEnv } from "./types";
 import type { PayLine } from "../src/engine";
 import {
-  applyMapping, runChecks, totals, buildSageLines, sageCsv, sageTotal, checkBankFile,
+  applyMapping, canonicalRef, runChecks, totals, buildSageLines, sageCsv, sageTotal, checkBankFile,
+  readAdjustmentWorkbook, adjustmentActions, missingSageRefs,
   evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, answersFor, waitingOnClient, lineGross, reconcile, type Employee, type ClientConfig, type Sheet, type PaymentSummaryRow,
 } from "../src/engine";
 import { missedRun } from "../src/engine/employeeInfo";
@@ -80,6 +81,7 @@ const toEngineEmployee = (e: typeof employees.$inferSelect): Employee => ({
   employeeRef: e.employeeRef, forename: e.forename, surname: e.surname, dateOfBirth: e.dateOfBirth, niNumber: e.niNumber,
   sortCode: e.sortCode, accountNumber: e.accountNumber, isApprentice: e.isApprentice, apprenticeStartDate: e.apprenticeStartDate,
   startDate: e.startDate, leaveDate: e.leaveDate, holidayBalanceHours: e.holidayBalanceHours,
+  sageRef: (e.details as Record<string, string> | null)?.sageRef ?? null,
   // Bank details that came from a client (typed by them, or emailed in and typed by staff) are used only once the bureau has phoned to confirm.
   bankUnverified: !!e.sortCode && !e.bankVerifiedBy && (String((e.details as Record<string, string> | null)?.addedBy ?? "").includes("(client)") || !!(e.details as Record<string, string> | null)?.bankNeedsPhoneCheck),
 });
@@ -129,7 +131,7 @@ app.get("/api/clients/:id/employees", async (c) => {
 });
 
 const employeeInput = z.object({
-  employeeRef: z.string().min(1), forename: z.string().min(1), surname: z.string().min(1),
+  employeeRef: z.string().min(1).transform(canonicalRef), forename: z.string().min(1), surname: z.string().min(1),
   dateOfBirth: z.string().nullable().optional(), niNumber: z.string().nullable().optional(),
   sortCode: z.string().nullable().optional(), accountNumber: z.string().nullable().optional(),
   isApprentice: z.boolean().optional(), apprenticeStartDate: z.string().nullable().optional(),
@@ -169,9 +171,10 @@ app.post("/api/clients/:id/employees/import", requireStaff, async (c) => {
  * NI number and start date, so only those are updated. Bank details and holiday balances are never touched here.
  */
 const sageEmployeeInput = z.object({
-  employeeRef: z.string().min(1), forename: z.string(), surname: z.string(),
+  employeeRef: z.string().min(1).transform(canonicalRef), forename: z.string(), surname: z.string(),
   dateOfBirth: z.string().nullable(), niNumber: z.string().nullable(), startDate: z.string().nullable(),
   niCategory: z.string().nullable().optional(), taxCode: z.string().nullable().optional(), payFrequency: z.string().nullable().optional(), payMethod: z.string().nullable().optional(),
+  sageRef: z.string().nullable().optional(),
 });
 app.post("/api/clients/:id/employees/import-sage", requireStaff, async (c) => {
   const clientId = c.req.param("id")!;
@@ -182,7 +185,7 @@ app.post("/api/clients/:id/employees/import-sage", requireStaff, async (c) => {
   const out: EmployeeRow[] = [];
   for (const r of rows) {
     const existing = byRef.get(r.employeeRef);
-    const sageDetails = Object.fromEntries(Object.entries({ niCategory: r.niCategory, payFrequency: r.payFrequency, payMethod: r.payMethod }).filter(([, v]) => v)) as Record<string, string>;
+    const sageDetails = Object.fromEntries(Object.entries({ niCategory: r.niCategory, payFrequency: r.payFrequency, payMethod: r.payMethod, sageRef: r.sageRef }).filter(([, v]) => v)) as Record<string, string>;
     const values = { dateOfBirth: r.dateOfBirth, niNumber: r.niNumber, startDate: r.startDate, updatedAt: new Date() };
     if (existing) { out.push({ ...existing, ...values, details: { ...(existing.details ?? {}), ...sageDetails } }); updated++; }
     else { out.push({ ...values, clientId, employeeRef: r.employeeRef, forename: r.forename || "?", surname: r.surname || "?", details: sageDetails }); created++; }
@@ -345,7 +348,7 @@ app.post("/api/clients/:id/employees/starter", async (c) => {
   if (!cl) return c.json({ error: "Not found" }, 404);
   const req = await readStarterRequest(c);
   const body = z.object({
-    employeeRef: z.string().trim().min(1).max(20), forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate.nullable().optional(),
+    employeeRef: z.string().trim().min(1).max(20).transform(canonicalRef), forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate.nullable().optional(),
     niNumber: z.string().max(13).optional().default(""), startDate: isoDate.nullable().optional(),
     sortCode: z.string().max(10).optional().default(""), accountNumber: z.string().max(12).optional().default(""),
     checklist: starterChecklistInput,
@@ -377,7 +380,7 @@ app.post("/api/clients/:id/employees/starters", async (c) => {
   const cl = await loadClient(c, clientId);
   if (!cl) return c.json({ error: "Not found" }, 404);
   const { people } = z.object({ people: z.array(z.object({
-    employeeRef: z.string().trim().min(1).max(20), forename: z.string().max(80), surname: z.string().max(80), dateOfBirth: isoDate.nullable().optional(),
+    employeeRef: z.string().trim().min(1).max(20).transform(canonicalRef), forename: z.string().max(80), surname: z.string().max(80), dateOfBirth: isoDate.nullable().optional(),
     niNumber: z.string().max(13).optional().default(""), startDate: isoDate.nullable().optional(),
     sortCode: z.string().max(10).optional().default(""), accountNumber: z.string().max(12).optional().default(""),
     checklist: starterChecklistInput,
@@ -665,17 +668,41 @@ app.post("/api/runs/:id/upload", async (c) => {
   if (!["awaiting_data", "client_fixing", "bureau_review"].includes(run.status) && !staffBeforeSage) return c.json({ error: "This payroll is already being processed. Message the bureau to make a change." }, 409);
   const form = await c.req.formData();
   const file = form.get("file") as File | null;
-  const sheet = JSON.parse(String(form.get("sheet"))) as Sheet;
+  const sheetText = form.get("sheet");
   const statedGross = form.get("statedGross") ? Number(form.get("statedGross")) : null;
   const db = c.get("db");
   const [cl] = await db.select().from(clients).where(eq(clients.id, run.clientId));
   const emps = (await db.select().from(employees).where(eq(employees.clientId, run.clientId))).map(toEngineEmployee);
+  const version = run.version + 1;
 
-  const mapped = applyMapping(sheet, cl.config.mapping);
+  // Hours: the new file, or (when only the adjustment sheet is re-sent) the hours already read.
+  const mapped = sheetText ? applyMapping(JSON.parse(String(sheetText)) as Sheet, cl.config.mapping) : { lines: (run.lines ?? []).filter((l) => !l.extra), issues: [] };
   // A file nothing can be read from would only reach staff as a payroll of £0: ask for the columns to be matched instead.
   if (!mapped.lines.length) return c.json({ error: "We couldn't read any pay lines from this file. Match its columns (which column is the employee number, hours and so on) and try again." }, 400);
-  const found = [...mapped.issues, ...runChecks(mapped.lines, { config: cl.config, employees: emps, periodStart: run.periodStart, periodEnd: run.periodEnd, clientStatedGross: statedGross })];
-  const version = run.version + 1;
+
+  // Adjustment sheet (salaries, additions, deductions, leavers, changes): the new one, or the last one sent for this payroll.
+  const adjText = form.get("adjustments");
+  const adjFile = form.get("adjustmentsFile") as File | null;
+  let adjSheets: { name: string; data: Sheet }[] | null = adjText ? JSON.parse(String(adjText)) : null;
+  if (adjSheets) {
+    const key = `${run.clientId}/${run.id}/adjustments-v${version}.json`;
+    await c.env.FILES.put(key, JSON.stringify(adjSheets));
+    if (adjFile) {
+      const fileKey = `${run.clientId}/${run.id}/adjustments-v${version}-${adjFile.name.replace(/[^\w.-]/g, "_")}`;
+      await c.env.FILES.put(fileKey, await adjFile.arrayBuffer());
+      await db.insert(documents).values({ clientId: run.clientId, payRunId: run.id, name: `${adjFile.name} (version ${version})`, kind: "source", storageKey: fileKey, visibleToClient: true, uploadedBy: c.get("user").name });
+    }
+    await db.insert(documents).values({ clientId: run.clientId, payRunId: run.id, name: `Adjustment sheet as read (version ${version})`, kind: "adjustments", storageKey: key, visibleToClient: false, uploadedBy: c.get("user").name });
+  } else {
+    const [last] = await db.select().from(documents).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "adjustments"))).orderBy(desc(documents.createdAt)).limit(1);
+    const obj = last ? await c.env.FILES.get(last.storageKey) : null;
+    adjSheets = obj ? JSON.parse(await obj.text()) : null;
+  }
+  const adj = adjSheets ? readAdjustmentWorkbook(adjSheets) : null;
+  const allLines = adj ? [...mapped.lines, ...adj.lines] : mapped.lines;
+  const startDates = new Map(emps.map((e) => [canonicalRef(e.employeeRef), e.startDate ?? null]));
+  const found = [...mapped.issues, ...(adj?.issues ?? []), ...runChecks(allLines, { config: cl.config, employees: emps, periodStart: run.periodStart, periodEnd: run.periodEnd, clientStatedGross: statedGross }),
+    ...(adj ? adjustmentActions(adj, { periodStart: run.periodStart, periodEnd: run.periodEnd, startDates }) : [])];
 
   let sourceFileKey: string | null = null;
   if (file) {
@@ -698,10 +725,10 @@ app.post("/api/runs/:id/upload", async (c) => {
       clientAnswer: prev?.clientAnswer ?? null, clientAnswerBy: prev?.clientAnswerBy ?? null, clientAnswerAt: prev?.clientAnswerAt ?? null };
   }));
 
-  await db.update(payRuns).set({ version, lines: mapped.lines, totals: totals(mapped.lines, statedGross), clientStatedGross: statedGross?.toFixed(2) ?? null,
+  await db.update(payRuns).set({ version, lines: allLines, totals: totals(allLines, statedGross), clientStatedGross: statedGross?.toFixed(2) ?? null,
     sourceFileName: file?.name ?? run.sourceFileName, sourceFileKey: sourceFileKey ?? run.sourceFileKey, status: nextStatus, sageFileAt: null, updatedAt: new Date() }).where(eq(payRuns.id, run.id));
-  await audit(c, `Test run on uploaded data (version ${version})`, { clientId: run.clientId, payRunId: run.id }, { lines: mapped.lines.length, blockers: found.filter((i) => i.severity === "blocker").length, warnings: found.filter((i) => i.severity === "warning").length });
-  return c.json({ version, lines: mapped.lines.length, issues: found.length });
+  await audit(c, `Test run on uploaded data (version ${version})`, { clientId: run.clientId, payRunId: run.id }, { lines: allLines.length, adjustments: adj?.lines.length ?? 0, blockers: found.filter((i) => i.severity === "blocker").length, warnings: found.filter((i) => i.severity === "warning").length });
+  return c.json({ version, lines: allLines.length, issues: found.length });
 });
 
 /** Accept a warning (client or staff, with reason) or sign off a blocker (staff only, with reason). */
@@ -779,7 +806,11 @@ app.get("/api/runs/:id/sage.csv", requireStaff, async (c) => {
   if (!run || !run.lines) return c.json({ error: "Not found" }, 404);
   if (!["approved_for_processing", "processing", "awaiting_client_approval", "completed"].includes(run.status)) return c.json({ error: "Approve the payroll before producing the Sage file" }, 409);
   const [cl] = await c.get("db").select().from(clients).where(eq(clients.id, run.clientId));
-  const sage = buildSageLines(run.lines, cl.config);
+  const emps = (await c.get("db").select().from(employees).where(eq(employees.clientId, run.clientId))).map(toEngineEmployee);
+  const all = buildSageLines(run.lines, cl.config, emps);
+  const noRef = missingSageRefs(all);
+  if (noRef.length) return c.json({ error: `${noRef.length} ${noRef.length === 1 ? "person has" : "people have"} no Sage employee reference (${noRef.slice(0, 8).join(", ")}${noRef.length > 8 ? "…" : ""}). Load the Sage employee report on People, then try again.` }, 409);
+  const sage = all.filter((l) => !l.deduction);
   const check = sageTotal(sage), expected = totals(run.lines).gross;
   // Pennies of rounding (at most 1p per line in the file) go through with a note; more than that is a real gap.
   const diff = round2(check - expected);
@@ -791,6 +822,23 @@ app.get("/api/runs/:id/sage.csv", requireStaff, async (c) => {
   await audit(c, note ? `Sage import file downloaded (difference ${diff.toFixed(2)}${reason ? `, reason: ${reason}` : ""})` : "Sage import file downloaded", { clientId: run.clientId, payRunId: run.id }, { lines: sage.length, total: check, approvedGross: expected, ...(note ? { note } : {}) });
   const name = `${cl.name}_${run.label}_SAGE_IMPORT.csv`.toUpperCase().replace(/[^A-Z0-9._-]+/g, "_");
   return new Response(sageCsv(sage, { poundSign: cl.config.sageRateWithPoundSign }), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"`, ...(note ? { "X-Sage-Note": encodeURIComponent(note) } : {}) } });
+});
+
+/** Sage import file for deductions from the adjustment sheet (pay advances, uniform...). Sage numbers deductions apart from payments. */
+app.get("/api/runs/:id/sage-deductions.csv", requireStaff, async (c) => {
+  const run = await loadRun(c, c.req.param("id")!);
+  if (!run || !run.lines) return c.json({ error: "Not found" }, 404);
+  if (!["approved_for_processing", "processing", "awaiting_client_approval", "completed"].includes(run.status)) return c.json({ error: "Approve the payroll before producing the Sage file" }, 409);
+  const [cl] = await c.get("db").select().from(clients).where(eq(clients.id, run.clientId));
+  const emps = (await c.get("db").select().from(employees).where(eq(employees.clientId, run.clientId))).map(toEngineEmployee);
+  const all = buildSageLines(run.lines, cl.config, emps);
+  const noRef = missingSageRefs(all);
+  if (noRef.length) return c.json({ error: `${noRef.length} people have no Sage employee reference. Load the Sage employee report on People, then try again.` }, 409);
+  const ded = all.filter((l) => l.deduction);
+  if (!ded.length) return c.json({ error: "No deductions in this payroll" }, 404);
+  await audit(c, "Sage deductions import file downloaded", { clientId: run.clientId, payRunId: run.id }, { lines: ded.length, total: round2(ded.reduce((a, l) => a + l.rate, 0)) });
+  const name = `${cl.name}_${run.label}_SAGE_DEDUCTIONS.csv`.toUpperCase().replace(/[^A-Z0-9._-]+/g, "_");
+  return new Response(sageCsv(ded, { poundSign: cl.config.sageRateWithPoundSign }).replace("Payment Reference", "Deduction Reference"), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` } });
 });
 
 /** Re-runs the employee-by-employee tie-out from what is stored: approved lines, Sage summary, latest bank file. */

@@ -247,6 +247,14 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
     const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
     await reload();
   };
+  const downloadDeductions = async () => {
+    setDlErr("");
+    const r = await fetch(`/api/runs/${run.id}/sage-deductions.csv`);
+    if (!r.ok) { const j = (await r.json().catch(() => ({}))) as { error?: string }; setDlErr(j.error ?? "The deductions file couldn't be made."); return; }
+    const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "SAGE_DEDUCTIONS.csv";
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+  };
   const drop = async (files: File[]) => {
     setBusy(true); setMsg([]);
     const notes: string[] = [];
@@ -308,6 +316,7 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
         <p className="mt-1 text-sm text-slate-600">{run.totals ? `${run.totals.employees} people, ` : ""}{gbp(run.totals?.gross)}. Plain numbers, ready for Sage 50.</p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button className="btn-primary" disabled={busy} onClick={() => download()}>Download file</button>
+          {run.totals?.deductions ? <button className="btn-ghost" disabled={busy} onClick={downloadDeductions}>Download deductions file ({gbp(run.totals.deductions)})</button> : null}
           {run.sageFileAt && <span className="text-sm text-emerald-700">Downloaded {dateTime(run.sageFileAt)}</span>}
         </div>
         {dlErr && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{dlErr}</p>}

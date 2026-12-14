@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { api, gbp } from "../api";
 import { readWorkbook, type ParsedWorkbook } from "./sheet";
-import { INPUT_FIELDS, PAY_ELEMENTS, applyMapping, buildSageLines, guessHeaderRow, suggestColumns, normHeader, sageTotal, type ClientConfig, type InputField, type PayElement } from "../../engine";
+import { INPUT_FIELDS, PAY_ELEMENTS, isHolidayPayType, applyMapping, buildSageLines, guessHeaderRow, suggestColumns, normHeader, sageTotal, type ClientConfig, type InputField, type PayElement } from "../../engine";
 
 export function MappingEditor({ client, onSaved }: { client: { id: string; config: ClientConfig }; onSaved: () => void }) {
   const [cfg, setCfg] = useState<ClientConfig>(structuredClone(client.config));
@@ -18,6 +18,21 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
   const sites = Object.keys(cfg.paymentRefs);
   const setCol = (f: InputField, v: string) => setCfg({ ...cfg, mapping: { ...cfg.mapping, columns: { ...cfg.mapping.columns, [f]: v || undefined } } });
   const setRef = (site: string, el: PayElement, v: string) => setCfg({ ...cfg, paymentRefs: { ...cfg.paymentRefs, [site]: { ...cfg.paymentRefs[site], [el]: v ? Number(v) : undefined } } });
+  const payTypes = !!cfg.mapping.columns.payType;
+  const toggleHoliday = (t: string, on: boolean) => {
+    const all = [...sites, ...unmappedSites];
+    const current = cfg.mapping.holidayPayTypes ?? all.filter((x) => isHolidayPayType(x, cfg.mapping));
+    setCfg({ ...cfg, mapping: { ...cfg.mapping, holidayPayTypes: on ? [...new Set([...current, t])] : current.filter((x) => x !== t) } });
+  };
+  const adj = cfg.adjustments ?? { paymentCodes: {}, deductionCodes: {} };
+  // Rebuilt in the same order, so renaming a row keeps it (and the cursor) where it is.
+  const setAdj = (kind: "paymentCodes" | "deductionCodes", label: string, code: string, rename?: string) => {
+    const entries = Object.entries(adj[kind]);
+    const i = entries.findIndex(([k]) => k === label);
+    const row: [string, number] = [rename ?? label, code ? Number(code) : 0];
+    if (i >= 0) entries[i] = row; else entries.push(row);
+    setCfg({ ...cfg, adjustments: { ...adj, [kind]: Object.fromEntries(entries) } });
+  };
   const unmappedSites = preview ? [...new Set(preview.lines.map((l) => l.site))].filter((s) => !sites.includes(s)) : [];
 
   return (
@@ -51,7 +66,11 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
 
         <div className="card p-6">
           <h3 className="font-semibold">3. Sites and roles</h3>
+          {cfg.mapping.columns.payType ? (
+            <p className="mb-3 text-sm text-slate-500">This client has a pay type column ("{cfg.mapping.columns.payType}"), so each pay type gets its own row in step 4 and the rules below are not used. Pay types that mention holiday are paid as holiday hours: put their Sage code in the Holiday hours column. Pay types can share a code; they become one Sage line.</p>
+          ) : (
           <p className="mb-3 text-sm text-slate-500">Rows are given a site by looking for text in the Site column (or Comments when there is no Site column). Ask the client for a proper Site column where you can: free text breaks easily.</p>
+          )}
           <div className="space-y-2">
             {cfg.mapping.siteRules.map((r, i) => (
               <div key={i} className="flex items-center gap-2 text-sm">
@@ -70,17 +89,45 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
         <div className="card overflow-x-auto p-6">
           <h3 className="mb-3 font-semibold">4. Sage payment references</h3>
           <table className="w-full text-sm">
-            <thead><tr><th className="th">Site</th>{PAY_ELEMENTS.map((e) => <th key={e.key} className="th">{e.label}</th>)}<th></th></tr></thead>
+            <thead><tr><th className="th">{payTypes ? "Pay type" : "Site"}</th>{payTypes && <th className="th">Holiday?</th>}{PAY_ELEMENTS.map((e) => <th key={e.key} className="th">{e.label}</th>)}<th></th></tr></thead>
             <tbody>
               {[...sites, ...unmappedSites].map((s) => (
                 <tr key={s} className={unmappedSites.includes(s) ? "bg-rose-50" : ""}>
                   <td className="td font-medium">{s}</td>
+                  {payTypes && <td className="td text-center"><input type="checkbox" title="Pay these hours as holiday" checked={isHolidayPayType(s, cfg.mapping)} onChange={(e) => toggleHoliday(s, e.target.checked)} /></td>}
                   {PAY_ELEMENTS.map((e) => <td key={e.key} className="px-1 py-1"><input className="input w-16 text-center" value={cfg.paymentRefs[s]?.[e.key] ?? ""} onChange={(ev) => setRef(s, e.key, ev.target.value.replace(/\D/g, ""))} /></td>)}
                   <td>{!unmappedSites.includes(s) && <button className="text-slate-400 hover:text-rose-600" onClick={() => { const p = { ...cfg.paymentRefs }; delete p[s]; setCfg({ ...cfg, paymentRefs: p }); }}>✕</button>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="card p-6">
+          <h3 className="font-semibold">4b. Adjustment sheet codes</h3>
+          <p className="mb-3 text-sm text-slate-500">For clients who send a separate sheet of salaries, expenses, deductions, leavers and changes. Each column heading on their sheet needs its Sage code. Sage numbers payments and deductions separately. Anything without a code is flagged on the payroll, so you can add it then.</p>
+          <div className="grid gap-6 md:grid-cols-2">
+            {(["paymentCodes", "deductionCodes"] as const).map((kind) => (
+              <div key={kind}>
+                <div className="label">{kind === "paymentCodes" ? "Payments (Sage payment code)" : "Deductions (Sage deduction code)"}</div>
+                <div className="space-y-1.5">
+                  {Object.entries(adj[kind]).map(([label, code], i) => (
+                    <div key={i} className="flex items-center gap-2 text-sm">
+                      <input className="input" value={label} onChange={(e) => setAdj(kind, label, String(code || ""), e.target.value)} />
+                      <input className="input w-20 text-center" value={code || ""} onChange={(e) => setAdj(kind, label, e.target.value.replace(/\D/g, ""))} />
+                      <button className="text-slate-400 hover:text-rose-600" onClick={() => { const m = { ...adj[kind] }; delete m[label]; setCfg({ ...cfg, adjustments: { ...adj, [kind]: m } }); }}>✕</button>
+                    </div>
+                  ))}
+                  <button className="text-sm font-semibold text-brand-600" onClick={() => setAdj(kind, `\u0000${Date.now()}`, "", "")}>+ Add</button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-4 max-w-md"><label className="label">Number used in the Sage import file</label>
+            <select className="input" value={cfg.sageEmployeeRef ?? "employeeNumber"} onChange={(e) => setCfg({ ...cfg, sageEmployeeRef: e.target.value as ClientConfig["sageEmployeeRef"] })}>
+              <option value="employeeNumber">The employee number in the client's files</option>
+              <option value="sageReference">Sage's own employee reference (load the Sage employee report on People)</option>
+            </select></div>
         </div>
 
         <div className="card grid gap-4 p-6 md:grid-cols-2">
