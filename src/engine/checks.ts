@@ -16,6 +16,7 @@ const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,
 
 /** Gross for one row, rounding each payment to the penny first, as Sage does (verified against WK35 payment summary). */
 export function lineGross(l: PayLine) {
+  if (l.extra) return l.extra.kind === "payment" ? round2(l.extra.amount) : 0;
   return round2(round2(l.basicHours * l.basicRate) + round2(l.overtimeHours * l.overtimeRate) + round2(l.holidayHours * l.holidayRate) + (l.holidayPay ?? 0) + l.tronc + l.tips + l.bonus + l.ssp);
 }
 
@@ -35,6 +36,7 @@ export function payAmounts(lines: PayLine[]): { employeeRef: string; element: st
     g.set(k, x);
   };
   for (const l of lines) {
+    if (l.extra) { if (l.extra.kind === "payment") add(l, `extra:${l.extra.label}`, 0, 0, l.extra.amount); continue; }
     add(l, "basicHours", l.basicHours, l.basicRate, 0);
     add(l, "overtimeHours", l.overtimeHours, l.overtimeRate, 0);
     add(l, "holidayHours", l.holidayHours, l.holidayRate, 0);
@@ -51,14 +53,25 @@ export function totals(lines: PayLine[], clientStatedGross: number | null = null
   const holidayPay = sum(["holidayHours", "holidayPay"]);
   const tronc = sum(["tronc"]);
   const tips = sum(["tips"]);
-  const other = sum(["bonus", "ssp"]);
+  const other = round2(sum(["bonus", "ssp"]) + amounts.filter((a) => a.element.startsWith("extra:")).reduce((t, a) => t + a.amount, 0));
+  const deductions = round2(lines.reduce((t, l) => t + (l.extra?.kind === "deduction" ? l.extra.amount : 0), 0));
   return {
     employees: new Set(lines.map((l) => l.employeeRef)).size,
     lines: lines.length,
     basicPay, holidayPay, tronc, tips, other,
     gross: round2(basicPay + holidayPay + tronc + tips + other),
+    ...(deductions ? { deductions } : {}),
     clientStatedGross,
   };
+}
+
+/** The Sage code for an adjustment label: exact heading first, then ignoring case, spaces and punctuation. */
+export function codeFor(codes: Record<string, number> | undefined, label: string): number | undefined {
+  if (!codes) return undefined;
+  if (codes[label]) return codes[label];
+  const n = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const hit = Object.entries(codes).find(([k]) => n(k) === n(label));
+  return hit?.[1] || undefined;
 }
 
 /** Runs every test-run check. Deterministic rules only: no AI decides anything here. */
@@ -70,7 +83,16 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
   for (const l of lines) byEmp.set(l.employeeRef, [...(byEmp.get(l.employeeRef) ?? []), l]);
 
   // 1. Structural / per-line checks
+  const adj = ctx.config.adjustments;
+  const missingCodes = new Map<string, PayLine[]>();
   for (const l of lines) {
+    if (l.extra) {
+      const codes = l.extra.kind === "payment" ? adj?.paymentCodes : adj?.deductionCodes;
+      if (!codeFor(codes, l.extra.label)) { const k = `${l.extra.kind}|${l.extra.label}`; missingCodes.set(k, [...(missingCodes.get(k) ?? []), l]); }
+      if (l.extra.amount < 0) issues.push({ code: "NEGATIVE_VALUE", severity: "warning", clearableBy: "client", employeeRef: l.employeeRef, rowNumbers: [l.rowNumber],
+        title: `Negative ${l.extra.label.toLowerCase()}`, detail: `Row ${l.rowNumber} on the ${l.extra.sheet} tab shows ${l.extra.amount}. Confirm this is a deliberate correction.` });
+      continue;
+    }
     const rows = [l.rowNumber];
     for (const el of PAY_ELEMENTS) {
       const v = el.key === "basicHours" ? l.basicHours : el.key === "overtimeHours" ? l.overtimeHours : el.key === "holidayHours" ? l.holidayHours : (l as unknown as Record<string, number>)[el.key];
@@ -97,23 +119,33 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
       title: "Row with no pay", detail: `Row ${l.rowNumber} has no hours or amounts.` });
   }
 
+  // One item per missing code, not per person: staff set it up once in the client's settings.
+  for (const [k, ls] of missingCodes) {
+    const [kind, label] = k.split("|");
+    issues.push({ code: "NO_PAYMENT_REF", severity: "blocker", clearableBy: "bureau", rowNumbers: ls.map((l) => l.rowNumber),
+      title: `No Sage ${kind} code for "${label}"`,
+      detail: `${ls.length} ${ls.length === 1 ? "entry" : "entries"} on the adjustment sheet (${gbp(round2(ls.reduce((t, l) => t + l.extra!.amount, 0)))} in total). Add the Sage ${kind} code for "${label}" in this client's settings.` });
+  }
+
   // 2. Per-employee checks
   for (const [ref, empLines] of byEmp) {
     const rows = empLines.map((l) => l.rowNumber);
     const emp = master.get(ref);
-    const name = `${empLines[0].forename} ${empLines[0].surname}`.trim();
+    // Names are checked on the pay rows; the adjustment sheet spells names its own way (middle names in the first-name column).
+    const named = empLines.some((l) => !l.extra) ? empLines.filter((l) => !l.extra) : empLines;
+    const name = `${named[0].forename} ${named[0].surname}`.trim();
 
     // Name consistency between rows
-    const names = new Set(empLines.map((l) => norm(l.forename) + "|" + norm(l.surname)));
+    const names = new Set(named.map((l) => norm(l.forename) + "|" + norm(l.surname)));
     if (names.size > 1) issues.push({ code: "NAME_VARIES", severity: "warning", clearableBy: "client", employeeRef: ref, rowNumbers: rows,
       title: `Employee ${ref} appears under different names`,
-      detail: `Rows ${rows.join(", ")} use: ${[...new Set(empLines.map((l) => `${l.forename} ${l.surname}`.trim()))].join(" / ")}. Confirm these are the same person.` });
+      detail: `Rows ${rows.join(", ")} use: ${[...new Set(named.map((l) => `${l.forename} ${l.surname}`.trim()))].join(" / ")}. Confirm these are the same person.` });
 
     if (!emp) {
       issues.push({ code: "NOT_IN_MASTER", severity: "blocker", clearableBy: "bureau", employeeRef: ref, rowNumbers: rows,
         title: `Employee ${ref} (${name}) is not set up`, detail: "This employee is not on the payroll. If they are a new starter, complete the starter details so the bureau can set them up." });
     } else {
-      const first = empLines[0];
+      const first = named[0];
       const fileName = norm(first.forename) + "|" + norm(first.surname);
       const swapped = norm(first.surname) + "|" + norm(first.forename);
       const masterName = norm(emp.forename) + "|" + norm(emp.surname);
@@ -128,6 +160,8 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
           title: swapped === masterName ? `Forename and surname swapped for ${ref}` : `Name differs from payroll record for ${ref}`,
           detail: `File: ${first.forename} ${first.surname}. Payroll record: ${emp.forename} ${emp.surname}.` });
       }
+      if (ctx.config.sageEmployeeRef === "sageReference" && !emp.sageRef) issues.push({ code: "NO_SAGE_REF", severity: "blocker", clearableBy: "bureau", employeeRef: ref,
+        title: `No Sage employee reference for ${ref} (${name})`, detail: "This client's Sage numbers people differently from the client's files. Load a Sage report showing both numbers, or add Sage's reference on the person's record." });
       if (!emp.niNumber) issues.push({ code: "MISSING_NI", severity: required.includes("niNumber") ? "warning" : "info", clearableBy: "client", employeeRef: ref, title: `No NI number for ${ref} (${name})`, detail: "Payroll can run, but HMRC needs the NI number. Please supply it." });
       else if (!/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/i.test(emp.niNumber.replace(/\s/g, ""))) issues.push({ code: "BAD_NI", severity: "warning", clearableBy: "client", employeeRef: ref, title: `NI number for ${ref} looks wrong`, detail: `"${emp.niNumber}" is not a valid NI number format.` });
       if (!emp.sortCode || !emp.accountNumber) issues.push({ code: "MISSING_BANK", severity: "blocker", clearableBy: "bureau", employeeRef: ref, title: `No bank details for ${ref} (${name})`, detail: "The employee cannot be paid by BACS. Bank details must be verified by the bureau before they are used." });
@@ -149,21 +183,37 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
 
     // NMW: whole pay reference period, all sites combined. Tronc, tips, holiday pay and SSP do not count.
     if (hours > 0) {
-      const nmwPay = empLines.reduce((a, l) => a + l.basicHours * l.basicRate + l.overtimeHours * l.overtimeRate + l.bonus - l.deductions, 0);
+      // Job-connected deductions on the adjustment sheet (uniform, vetting, DBS, penalties) lower minimum wage pay.
+      const nmwDed = empLines.filter((l) => l.extra?.kind === "deduction" && l.extra.reducesNmw);
+      const nmwDeductions = round2(nmwDed.reduce((a, l) => a + l.extra!.amount, 0));
+      const advances = empLines.filter((l) => l.extra?.kind === "deduction" && !l.extra.reducesNmw);
+      const payBefore = round2(empLines.reduce((a, l) => a + l.basicHours * l.basicRate + l.overtimeHours * l.overtimeRate + l.bonus - l.deductions, 0));
+      const nmwPay = payBefore - nmwDeductions;
       const effective = round2(nmwPay / hours);
       const band = applicableRate({ periodStart: ctx.periodStart, dob: emp?.dateOfBirth, isApprentice: emp?.isApprentice, apprenticeStartDate: emp?.apprenticeStartDate });
       const top = ratesOn(ctx.periodStart).age21Plus;
-      if (band && effective < band.rate) {
-        const shortfall = round2((band.rate - nmwPay / hours) * hours);
+      // With no date of birth, a breach caused by deductions is still flagged, on the 21-and-over rate: say so.
+      const assumed = !band && nmwDeductions > 0 ? { rate: top, band: "National Living Wage (21 and over)" } : null;
+      const use = band ?? assumed;
+      if (use && effective < use.rate) {
+        const shortfall = round2(use.rate * hours - nmwPay);
+        const h = round2(hours);
+        const parts = [
+          `${gbp(payBefore)} of pay counts towards minimum wage for ${h} hours worked (holiday pay, tronc, tips, expenses and mileage don't count).`,
+          nmwDeductions ? `These deductions are taken from it: ${nmwDed.map((l) => `${l.extra!.label} ${gbp(l.extra!.amount)}`).join(", ")}. The law treats deductions for things connected with the job (uniform, vetting, DBS checks, licences, training) and penalties as reducing pay, so they can't take someone below minimum wage.` : "",
+          `That leaves ${gbp(round2(nmwPay))}, or ${gbp(effective)} an hour, against the ${use.band} of ${gbp(use.rate)}${assumed ? " (we've assumed they're 21 or over, as there is no date of birth on record)" : ""}. Short by ${gbp(shortfall)}.`,
+          advances.length ? `Pay advances (${gbp(round2(advances.reduce((a, l) => a + l.extra!.amount, 0)))}) are repaying wages already paid, so they don't count.` : "",
+          nmwDeductions ? (payBefore - use.rate * hours > 0.005 ? `To fix it: take no more than ${gbp(Math.floor(round2(payBefore - use.rate * hours) * 100 + 1e-6) / 100)} of these deductions this payroll, or none, and send the sheet again.` : `To fix it: don't take these deductions this payroll, and send the sheet again.`) : "To fix it: correct the hours or rate and send the sheet again.",
+        ];
         issues.push({ code: "NMW_BREACH", severity: "blocker", clearableBy: "bureau", employeeRef: ref, rowNumbers: rows,
-          title: `Below minimum wage: ${ref} (${name})`,
-          detail: `Pay that counts for minimum wage averages ${gbp(effective)} an hour over ${round2(hours)} hours. The ${band.band} is ${gbp(band.rate)}. Shortfall about ${gbp(shortfall)}. Tronc and tips do not count towards minimum wage.` });
+          title: nmwDeductions ? `Below minimum wage after deductions: ${ref} (${name})` : `Below minimum wage: ${ref} (${name})`,
+          detail: parts.filter(Boolean).join(" ") });
       } else if (!band && effective < top) {
         issues.push({ code: "NMW_AGE_UNKNOWN", severity: "blocker", clearableBy: "bureau", employeeRef: ref, rowNumbers: rows,
           title: `Cannot confirm minimum wage for ${ref} (${name})`, detail: `Effective rate ${gbp(effective)} is below the National Living Wage of ${gbp(top)}, and there is no date of birth to confirm a lower age band applies.` });
-      } else if (band && empLines.some((l) => l.deductions > 0) && effective - band.rate < 0.25) {
+      } else if (use && (nmwDeductions > 0 || empLines.some((l) => l.deductions > 0)) && effective - use.rate < 0.25) {
         issues.push({ code: "NMW_LOW_HEADROOM", severity: "info", clearableBy: "client", employeeRef: ref, rowNumbers: rows,
-          title: `Minimum wage headroom is thin for ${ref}`, detail: `After deductions the effective rate is ${gbp(effective)} against ${gbp(band.rate)}.` });
+          title: `Minimum wage headroom is thin for ${ref}`, detail: `After deductions the effective rate is ${gbp(effective)} against ${gbp(use.rate)}.` });
       }
     }
 
@@ -211,7 +261,7 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
       title: `Your total differs from the lines by ${gbp(diff)}`, detail: `Your file total is ${gbp(ctx.clientStatedGross)}; the lines add up to ${gbp(t.gross)} after rounding each item to the penny.` });
   }
   const paidRefs = new Set(byEmp.keys());
-  const missing = ctx.employees.filter((e) => !paidRefs.has(e.employeeRef) && (!e.leaveDate || e.leaveDate >= ctx.periodStart) && (!e.startDate || e.startDate <= ctx.periodEnd));
+  const missing = ctx.employees.filter((e) => !paidRefs.has(canonicalRef(e.employeeRef)) && (!e.leaveDate || e.leaveDate >= ctx.periodStart) && (!e.startDate || e.startDate <= ctx.periodEnd));
   // One item per person, so the client can answer for each ("has left", "no hours").
   for (const e of missing) issues.push({ code: "EMPLOYEES_NOT_IN_FILE", severity: "warning", clearableBy: "client", employeeRef: e.employeeRef,
     title: `${e.forename} ${e.surname} isn't in this payroll`,

@@ -64,6 +64,12 @@ export function suggestColumns(headers: string[]): Partial<Record<InputField, st
   return out;
 }
 
+/** Is this pay type paid as holiday? The client's ticked list if there is one, otherwise any name mentioning holiday. */
+export function isHolidayPayType(payType: string, mapping: Pick<ColumnMapping, "holidayPayTypes">): boolean {
+  if (mapping.holidayPayTypes) return mapping.holidayPayTypes.some((t) => normHeader(t) === normHeader(payType));
+  return /holiday|annual leave/i.test(payType);
+}
+
 export interface MapResult { lines: PayLine[]; issues: Issue[]; headerRow: number }
 
 /** Applies a saved mapping to a sheet, producing normalised pay lines plus any structural issues. */
@@ -134,7 +140,7 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
     // A pay type column (e.g. "Pay Level": Day Guard, Night Guard, Holiday) decides the Sage code instead of the site.
     // Each pay type becomes its own row in the Sage payment code table; pay types that mention holiday are holiday hours.
     const payType = colIndex.payType !== undefined ? String(get(row, "payType") ?? "").trim().replace(/\s+/g, " ") : "";
-    const isHoliday = !!payType && /holiday|annual leave/i.test(payType);
+    const isHoliday = !!payType && isHolidayPayType(payType, mapping);
     const totalCell = get(row, "total");
     const hours = num(row, "basicHours", rowNumber), rate = num(row, "basicRate", rowNumber);
     lines.push({

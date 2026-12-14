@@ -12,6 +12,7 @@ import { Deadline, Dropzone, Tick, Tracker, clientStep, dayLong, dayShort, dm, d
 import { applyMapping, guessHeaderRow, suggestColumns } from "../../../engine/mapping";
 import { INPUT_FIELDS } from "../../../engine/types";
 import { canonicalRef } from "../../../engine/money";
+import { readAdjustmentWorkbook } from "../../../engine/adjustments";
 import { totals as runTotals } from "../../../engine/checks";
 import { bureau } from "../../brand";
 import { answersFor, waitingOnClient, type ClientAnswer } from "../../../engine/answers";
@@ -52,6 +53,19 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
   const [matching, setMatching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [notNew, setNotNew] = useState(false);
+  // Optional second workbook: salaries, additions, deductions, leavers and changes of details.
+  const [adjFile, setAdjFile] = useState<File | null>(null);
+  const [adjWb, setAdjWb] = useState<ParsedWorkbook | null>(null);
+  const adj = useMemo(() => (adjWb ? readAdjustmentWorkbook(adjWb.sheets as any) : null), [adjWb]);
+  const pickAdj = async (f: File) => {
+    setErr("");
+    try {
+      const w = await readWorkbook(f);
+      const r = readAdjustmentWorkbook(w.sheets as any);
+      if (!r.read.length) { setErr(`We couldn't find tabs for salaries, additions, deductions, leavers or changes in ${f.name}.`); return; }
+      setAdjFile(f); setAdjWb(w);
+    } catch { setErr("We couldn't open that file. Send an Excel (.xlsx) file."); }
+  };
   const loadStaff = () => api(`/clients/${client.id}/employees`).then(setStaffList).catch(() => setStaffList([]));
   const mapping = { ...client.config.mapping, columns: cols };
   useEffect(() => { loadStaff(); }, [client.id]);
@@ -79,10 +93,10 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
     const refs = new Set(lines.map((l) => l.employeeRef));
     const known = new Map(staffList.map((e) => [canonicalRef(e.employeeRef), e]));
     const newPeople = [...refs].filter((r) => !known.has(r)).map((r) => { const l = lines.find((x) => x.employeeRef === r)!; return { ref: r, name: `${l.forename} ${l.surname}`.trim() || r }; });
-    const missing = staffList.filter((e) => !e.leaveDate && !refs.has(e.employeeRef)).map((e) => `${e.forename} ${e.surname}`);
+    const missing = staffList.filter((e) => !e.leaveDate && !refs.has(canonicalRef(e.employeeRef)) && !(adj?.lines.some((x) => x.employeeRef === canonicalRef(e.employeeRef)))).map((e) => `${e.forename} ${e.surname}`);
     const hours = lines.reduce((a, l) => a + l.basicHours + l.overtimeHours, 0);
     return { lines, t, people: refs.size, hours, newPeople, missing };
-  }, [wb, sheetIdx, staffList, cols]);
+  }, [wb, sheetIdx, staffList, cols, adj]);
   const headers = useMemo(() => { if (!wb) return []; const d = wb.sheets[sheetIdx].data as any; return (d[guessHeaderRow(d)] ?? []).map((x: unknown) => String(x ?? "").trim()).filter(Boolean) as string[]; }, [wb, sheetIdx]);
   const saveCols = async () => {
     setBusy(true); setErr("");
@@ -98,6 +112,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
     fd.append("file", file);
     fd.append("sheet", JSON.stringify(wb.sheets[sheetIdx].data));
     if (stated) fd.append("statedGross", stated);
+    if (adjFile && adjWb) { fd.append("adjustmentsFile", adjFile); fd.append("adjustments", JSON.stringify(adjWb.sheets)); }
     const res = await fetch(`/api/runs/${run.id}/upload`, { method: "POST", body: fd });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) { setBusy(false); setErr(data.error ?? "Upload failed"); return; }
@@ -150,7 +165,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
                 <div className="mt-5 grid grid-cols-3 gap-3">
                   <Fig label="People" value={read.people} />
                   <Fig label="Hours worked" value={read.hours.toLocaleString("en-GB", { maximumFractionDigits: 2 })} />
-                  <Fig label="Gross pay" value={gbp(read.t.gross)} />
+                  <Fig label="Gross pay" value={gbp(read.t.gross + (adj ? adj.lines.filter((l) => l.extra?.kind === "payment").reduce((a, l) => a + l.extra!.amount, 0) : 0))} />
                 </div>
                 {read.newPeople.length > 0 && !notNew && (
                   <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
@@ -172,6 +187,27 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
                     </ul>
                   </div>
                 )}
+                <div className="mt-5 rounded-xl border border-slate-200 p-4 text-sm">
+                  {!adj ? (
+                    <>
+                      <div className="font-semibold">Salaries, expenses, deductions, leavers or changes?</div>
+                      <p className="mt-1 text-slate-600">If you keep these in a separate spreadsheet, add it here too. Optional.</p>
+                      <label className="mt-3 inline-block cursor-pointer rounded-lg bg-slate-100 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-200">
+                        Choose the sheet<input type="file" accept=".xlsx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) pickAdj(f); }} />
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <div className="font-semibold">Also sending: {adjFile?.name}</div>
+                      <ul className="mt-1 space-y-0.5 text-slate-600">
+                        {adj.read.map((r) => <li key={r.sheet}>{r.sheet}: {r.items} {r.items === 1 ? "entry" : "entries"}</li>)}
+                      </ul>
+                      {(() => { const pay = adj.lines.filter((l) => l.extra?.kind === "payment").reduce((a, l) => a + l.extra!.amount, 0), ded = adj.lines.filter((l) => l.extra?.kind === "deduction").reduce((a, l) => a + l.extra!.amount, 0);
+                        return <p className="mt-2 text-slate-700">Adds {gbp(pay)} of pay{ded ? ` and ${gbp(ded)} of deductions` : ""}.</p>; })()}
+                      <button className="mt-2 text-xs font-semibold text-brand-700 underline" onClick={() => { setAdjFile(null); setAdjWb(null); }}>Remove</button>
+                    </>
+                  )}
+                </div>
                 <details className="mt-4 text-sm">
                   <summary className="cursor-pointer text-slate-500">Check against your own total (optional)</summary>
                   <div className="mt-2 max-w-xs"><input className="input" inputMode="decimal" placeholder="Your total gross pay, e.g. 75748.50" value={stated} onChange={(e) => setStated(e.target.value)} /></div>

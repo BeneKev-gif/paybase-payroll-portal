@@ -53,6 +53,8 @@ export interface ColumnMapping {
    */
   siteRules: { contains: string; site: string }[];
   defaultSite: string;
+  /** Pay types paid as holiday hours. Not set: any pay type whose name mentions holiday or annual leave. */
+  holidayPayTypes?: string[];
   /** Rows whose employeeRef cell matches nothing numeric/alphanumeric are skipped (totals rows etc.). */
 }
 
@@ -81,6 +83,13 @@ export interface ClientConfig {
   holidayRule: HolidayRule;
   /** Warn when an employee works more than this many hours in the period. */
   maxHoursPerPeriod: number;
+  /** Sage codes for the client's adjustment sheet (salaries, additions, deductions). */
+  adjustments?: AdjustmentConfig;
+  /**
+   * Which number the Sage import file uses for each person. "employeeNumber" (default): the number in the client's files.
+   * "sageReference": Sage's own employee reference, held per person (loaded from a Sage report that shows both).
+   */
+  sageEmployeeRef?: "employeeNumber" | "sageReference";
   /** Include the £ sign in the Sage Rate column (legacy behaviour). Default false. */
   sageRateWithPoundSign?: boolean;
 }
@@ -107,6 +116,32 @@ export interface PayLine {
   ssp: number;
   deductions: number;
   total: number | null;
+  /**
+   * A payment or deduction from the client's adjustment sheet (salary, expenses, mileage, pay advance, uniform...).
+   * The line has no hours; its Sage code comes from config.adjustments.codes by label.
+   */
+  extra?: AdjustmentItem;
+}
+
+export interface AdjustmentItem {
+  /** The column (or tab) it came from, e.g. "Salary", "Expenses", "Pay Advance". Mileage notes turn "Expenses" into "Mileage". */
+  label: string;
+  kind: "payment" | "deduction";
+  amount: number;
+  /** Deductions for things connected with the job (uniform, vetting, DBS, licences, penalties) lower pay for minimum wage. */
+  reducesNmw: boolean;
+  /** Deduction taken before tax ("gross pay deductions" on the sheet). Sage's own code decides the tax treatment. */
+  beforeTax?: boolean;
+  notes?: string;
+  sheet: string;
+}
+
+/** Sage codes for the adjustment sheet: payment codes and deduction codes are numbered separately in Sage. */
+export interface AdjustmentConfig {
+  /** Sage payment code per payment label (e.g. "Salary": 1, "Expenses": 30, "Mileage": 31, "Overtime": 32). */
+  paymentCodes: Record<string, number>;
+  /** Sage deduction code per deduction label (e.g. "Pay Advance": 1, "Uniform": 2). */
+  deductionCodes: Record<string, number>;
 }
 
 /** Employee master record (from onboarding or a Sage employee export). */
@@ -124,6 +159,8 @@ export interface Employee {
   leaveDate?: string | null;
   /** Holiday hours accrued and not yet taken, at the start of this pay period. Null if unknown. */
   holidayBalanceHours?: number | null;
+  /** Sage's own employee reference when it differs from the client's employee number (e.g. 17 for works number 100404). */
+  sageRef?: string | null;
   /** Bank details came from the client and nobody at the bureau has confirmed them with the employee yet. */
   bankUnverified?: boolean;
 }
@@ -142,6 +179,8 @@ export interface Issue {
 }
 
 export interface SageLine {
+  /** Present on deduction lines, which go in their own Sage import file. */
+  deduction?: boolean;
   employeeRef: string;
   paymentRef: number;
   hours: number;
@@ -159,5 +198,7 @@ export interface RunTotals {
   tips: number;
   other: number;
   gross: number;
+  /** Deductions from the adjustment sheet (not part of gross). */
+  deductions?: number;
   clientStatedGross: number | null;
 }
