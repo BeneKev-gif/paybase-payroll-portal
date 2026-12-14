@@ -164,7 +164,7 @@ export function Checklist({ run, reload }: { run: any; reload: () => void }) {
 }
 
 const RECON_LABEL: Record<string, string> = {
-  ok: "Matches", gross_differs: "Gross differs from approved data", not_in_sage: "Approved but not paid in Sage", not_in_approved: "Paid in Sage but not in approved data",
+  ok: "Matches", pension_refund: "Matches, plus a pension refund Sage added (opt-out)", gross_differs: "Gross differs from approved data", not_in_sage: "Approved but not paid in Sage", not_in_approved: "Paid in Sage but not in approved data",
   net_differs: "Bank amount differs from Sage net", no_bank_payment: "No bank payment found",
 };
 
