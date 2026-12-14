@@ -511,9 +511,12 @@ function Approve({ d, reload }: { d: any; reload: () => Promise<void> }) {
   const people = run.reconciliation?.rows.length ?? run.totals?.employees;
   const gross = rt?.sageGross ?? run.totals?.gross;
   const net = rt?.sageNet ?? (run.netPay ? Number(run.netPay) : null);
-  const erCost = rt ? rt.employerNic + rt.employerPension : null;
-  const pension = rt ? rt.employeePension + rt.employerPension : run.pensionTotal ? Number(run.pensionTotal) : null;
-  const hmrc = rt ? rt.paye + rt.employeeNic + rt.employerNic : null;
+  // Employer NI and pension only come from Sage's Payment Summary Part 2. Without it, leave the totals that need them
+  // blank rather than show a "total cost" that is really just gross pay.
+  const hasPart2 = !!rt && (rt.employerNic !== 0 || rt.employerPension !== 0);
+  const erCost = hasPart2 ? rt.employerNic + rt.employerPension : null;
+  const pension = hasPart2 ? rt.employeePension + rt.employerPension : !rt && run.pensionTotal ? Number(run.pensionTotal) : null;
+  const hmrc = hasPart2 ? rt.paye + rt.employeeNic + rt.employerNic : null;
   const approved = !!run.clientApprovedAt || run.status === "completed";
   const act = async (fn: () => Promise<unknown>) => { setBusy(true); setErr(""); try { await fn(); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
   const changes: { text: string; amount?: string }[] = [];
