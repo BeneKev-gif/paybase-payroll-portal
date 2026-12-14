@@ -200,12 +200,17 @@ const digits = (s: string) => s.replace(/\D/g, "");
 export function parseBankCsvWithHeaders(text: string): BankFile {
   const lines = text.replace(/^﻿/, "").split(/\r?\n/).filter((l) => l.trim());
   const head = (lines[0] ?? "").split(",").map(normHeader);
-  const at = (n: string) => head.indexOf(normHeader(n));
-  const iName = at("name"), iAmt = at("amount"), iSort = at("sortCode"), iAcc = at("accountNumber"), iRef = at("reference");
+  // Banks name these columns differently ("Payee name", "Bank account number", "Payment reference"...).
+  const at = (...names: string[]) => head.findIndex((h) => names.map(normHeader).includes(h));
+  const iName = at("name", "payee name", "payee", "account name", "beneficiary name", "beneficiary", "employee name");
+  const iAmt = at("amount", "net pay", "payment amount", "value");
+  const iSort = at("sortCode", "sort code", "bank sort code");
+  const iAcc = at("accountNumber", "account number", "bank account number", "account no");
+  const iRef = at("reference", "payment reference", "bacs ref", "bacs reference", "ref");
   if (iName < 0 || iAmt < 0 || iSort < 0 || iAcc < 0) throw new ReportFormatError("This isn't a bank payment file we recognise: it needs columns for the name, amount, sort code and account number.");
   const payments: BankPayment[] = lines.slice(1).map((l) => {
     const c = l.split(",");
-    return { name: (c[iName] ?? "").trim(), amount: Number(c[iAmt]), sortCode: (c[iSort] ?? "").trim(), accountNumber: (c[iAcc] ?? "").trim(), reference: iRef >= 0 ? (c[iRef] ?? "").trim() : "" };
+    return { name: (c[iName] ?? "").trim(), amount: Number(String(c[iAmt] ?? "").replace(/[£,\s]/g, "")), sortCode: (c[iSort] ?? "").replace(/\D/g, ""), accountNumber: (c[iAcc] ?? "").replace(/\D/g, ""), reference: iRef >= 0 ? (c[iRef] ?? "").trim() : "" };
   });
   return { header: [], debit: [], payments, count: payments.length, total: round2(payments.reduce((a, p) => a + p.amount, 0)) };
 }
@@ -233,7 +238,7 @@ export function parseBacsReport(sheet: Sheet): BankFile {
 
 // ---------------------------------------------------------------- Reconciliation
 
-export type ReconStatus = "ok" | "gross_differs" | "not_in_sage" | "not_in_approved" | "net_differs" | "no_bank_payment";
+export type ReconStatus = "ok" | "pension_refund" | "gross_differs" | "not_in_sage" | "not_in_approved" | "net_differs" | "no_bank_payment";
 
 export interface ReconRow {
   employeeRef: string;
@@ -243,7 +248,7 @@ export interface ReconRow {
   grossDiff: number;
   sageNet: number | null;
   bankAmount: number | null;
-  bankMatchedBy: "account" | "name" | "amount" | null;
+  bankMatchedBy: "reference" | "account" | "name" | "amount" | null;
   statuses: ReconStatus[];
 }
 
@@ -287,12 +292,17 @@ export function reconcile(input: { approvedLines: PayLine[]; summary: PaymentSum
     if (!s) statuses.push("not_in_sage");
     if (!a) statuses.push("not_in_approved");
     const grossDiff = round2((s?.gross ?? 0) - (a?.gross ?? 0));
-    if (a && s && Math.abs(grossDiff) > tol) statuses.push("gross_differs");
+    // An opt-out refund: Sage adds the refunded pension to gross (and shows a negative employee pension). Expected, not an error.
+    if (a && s && Math.abs(grossDiff) > tol) statuses.push(s.employeePension < 0 && Math.abs(grossDiff + s.employeePension) <= tol ? "pension_refund" : "gross_differs");
 
     let bankAmount: number | null = null, by: ReconRow["bankMatchedBy"] = null;
     if (input.bank && s && s.net > 0) {
-      let hit = e?.accountNumber && e?.sortCode ? take((p) => digits(p.sortCode) === digits(e.sortCode!) && p.accountNumber === e.accountNumber) : null;
-      if (hit) by = "account";
+      // The bank reference usually carries the employee number ("OSG 102423"): the surest match, as bank files cut names short.
+      const refRe = /^\d+$/.test(r) ? new RegExp(`(^|\\D)0*${r}(\\D|$)`) : null;
+      let hit = refRe ? take((p) => refRe.test(p.reference)) : null;
+      if (hit) by = "reference";
+      if (!hit && e?.accountNumber && e?.sortCode) hit = take((p) => digits(p.sortCode) === digits(e.sortCode!) && p.accountNumber === e.accountNumber);
+      if (hit && !by) by = "account";
       if (!hit) {
         const sur = nameKey(e?.surname ?? s.name.split(" ").slice(1).join(" "));
         hit = sur.length ? take((p) => { const k = nameKey(p.name); return sur.every((w) => k.includes(w)); }) : null;
@@ -320,7 +330,7 @@ export function reconcile(input: { approvedLines: PayLine[]; summary: PaymentSum
     paye: sum((s) => s.paye), employeeNic: sum((s) => s.employeeNic), employerNic: sum((s) => s.employerNic),
     employeePension: sum((s) => s.employeePension), employerPension: sum((s) => s.employerPension),
   };
-  const ok = rows.every((r) => r.statuses[0] === "ok") && unmatchedBankPayments.length === 0 &&
+  const ok = rows.every((r) => r.statuses.every((x) => x === "ok" || x === "pension_refund")) && unmatchedBankPayments.length === 0 &&
     (totals.bankTotal === null || Math.abs(totals.bankTotal - totals.sageNet) <= tol);
   return { rows, unmatchedBankPayments, totals, ok };
 }
