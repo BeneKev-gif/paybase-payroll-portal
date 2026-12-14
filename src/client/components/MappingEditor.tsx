@@ -51,7 +51,11 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
 
         <div className="card p-6">
           <h3 className="font-semibold">3. Sites and roles</h3>
+          {cfg.mapping.columns.payType ? (
+            <p className="mb-3 text-sm text-slate-500">This client has a pay type column ("{cfg.mapping.columns.payType}"), so each pay type gets its own row in step 4 and the rules below are not used. Pay types that mention holiday are paid as holiday hours: put their Sage code in the Holiday hours column. Pay types can share a code; they become one Sage line.</p>
+          ) : (
           <p className="mb-3 text-sm text-slate-500">Rows are given a site by looking for text in the Site column (or Comments when there is no Site column). Ask the client for a proper Site column where you can: free text breaks easily.</p>
+          )}
           <div className="space-y-2">
             {cfg.mapping.siteRules.map((r, i) => (
               <div key={i} className="flex items-center gap-2 text-sm">
@@ -70,7 +74,7 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
         <div className="card overflow-x-auto p-6">
           <h3 className="mb-3 font-semibold">4. Sage payment references</h3>
           <table className="w-full text-sm">
-            <thead><tr><th className="th">Site</th>{PAY_ELEMENTS.map((e) => <th key={e.key} className="th">{e.label}</th>)}<th></th></tr></thead>
+            <thead><tr><th className="th">{cfg.mapping.columns.payType ? "Pay type" : "Site"}</th>{PAY_ELEMENTS.map((e) => <th key={e.key} className="th">{e.label}</th>)}<th></th></tr></thead>
             <tbody>
               {[...sites, ...unmappedSites].map((s) => (
                 <tr key={s} className={unmappedSites.includes(s) ? "bg-rose-50" : ""}>

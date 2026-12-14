@@ -11,6 +11,7 @@ import { Messages } from "../../components/Messages";
 import { Deadline, Dropzone, Tick, Tracker, clientStep, dayLong, dayShort, dm, dueShort, hmrcDue, periodName, periodWord } from "../../components/journey";
 import { applyMapping, guessHeaderRow, suggestColumns } from "../../../engine/mapping";
 import { INPUT_FIELDS } from "../../../engine/types";
+import { canonicalRef } from "../../../engine/money";
 import { totals as runTotals } from "../../../engine/checks";
 import { bureau } from "../../brand";
 import { answersFor, waitingOnClient, type ClientAnswer } from "../../../engine/answers";
@@ -76,7 +77,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
     const lines = applyMapping(wb.sheets[sheetIdx].data as any, mapping).lines;
     const t = runTotals(lines);
     const refs = new Set(lines.map((l) => l.employeeRef));
-    const known = new Map(staffList.map((e) => [e.employeeRef, e]));
+    const known = new Map(staffList.map((e) => [canonicalRef(e.employeeRef), e]));
     const newPeople = [...refs].filter((r) => !known.has(r)).map((r) => { const l = lines.find((x) => x.employeeRef === r)!; return { ref: r, name: `${l.forename} ${l.surname}`.trim() || r }; });
     const missing = staffList.filter((e) => !e.leaveDate && !refs.has(e.employeeRef)).map((e) => `${e.forename} ${e.surname}`);
     const hours = lines.reduce((a, l) => a + l.basicHours + l.overtimeHours, 0);

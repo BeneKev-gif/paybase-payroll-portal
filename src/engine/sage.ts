@@ -30,7 +30,8 @@ export function buildSageLines(lines: PayLine[], config: ClientConfig): SageLine
   const merged = new Map<string, SageLine>();
   for (const x of out) {
     const amount = !["basicHours", "overtimeHours", "holidayHours"].includes(x.element);
-    const k = `${x.employeeRef}|${x.site}|${x.paymentRef}|${amount ? "amount" : x.rate}`;
+    // Keyed on the Sage code, not the site: two pay types that share a code (e.g. two A&E roles) become one line.
+    const k = `${x.employeeRef}|${x.paymentRef}|${amount ? "amount" : x.rate}`;
     const m = merged.get(k);
     if (!m) merged.set(k, { ...x });
     else if (amount) m.rate = round2(m.rate + x.rate); // amounts: 1.00 x total

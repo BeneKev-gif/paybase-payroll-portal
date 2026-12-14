@@ -1,5 +1,5 @@
 import { requiredDetails } from "./employeeInfo";
-import { gbp, round2 } from "./money";
+import { canonicalRef, gbp, round2 } from "./money";
 import { applicableRate, ratesOn } from "./nmw";
 import type { ClientConfig, Employee, Issue, PayLine, RunTotals } from "./types";
 import { PAY_ELEMENTS } from "./types";
@@ -29,7 +29,7 @@ export function payAmounts(lines: PayLine[]): { employeeRef: string; element: st
   const add = (l: PayLine, element: string, hours: number, rawRate: number, amount: number) => {
     const rate = round2(rawRate);
     if (!(hours && rate) && !amount) return;
-    const k = `${l.employeeRef}|${l.site}|${element}|${hours ? rate : "amount"}`;
+    const k = `${l.employeeRef}|${l.site}|${element}|${hours ? rate : "amount"}`; // same grouping as the Sage file for hours
     const x = g.get(k) ?? { employeeRef: l.employeeRef, element, hours: 0, rate, amount: 0 };
     x.hours = round2(x.hours + round2(hours)); x.amount = round2(x.amount + round2(amount));
     g.set(k, x);
@@ -64,7 +64,7 @@ export function totals(lines: PayLine[], clientStatedGross: number | null = null
 /** Runs every test-run check. Deterministic rules only: no AI decides anything here. */
 export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
   const issues: Issue[] = [];
-  const master = new Map(ctx.employees.map((e) => [e.employeeRef, e]));
+  const master = new Map(ctx.employees.map((e) => [canonicalRef(e.employeeRef), e]));
   const required = requiredDetails(ctx.config);
   const byEmp = new Map<string, PayLine[]>();
   for (const l of lines) byEmp.set(l.employeeRef, [...(byEmp.get(l.employeeRef) ?? []), l]);

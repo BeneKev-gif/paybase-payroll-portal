@@ -16,7 +16,7 @@ export const PAY_ELEMENTS: { key: PayElement; label: string; kind: "hours" | "am
 
 /** Fields a client's payroll spreadsheet can be mapped to. */
 export type InputField =
-  | "employeeRef" | "forename" | "surname" | "fullName" | "site" | "comment"
+  | "employeeRef" | "forename" | "surname" | "fullName" | "site" | "payType" | "comment"
   | "basicHours" | "basicRate" | "overtimeHours" | "overtimeRate"
   | "holidayHours" | "holidayRate" | "holidayPay" | "tronc" | "tips" | "bonus" | "ssp" | "deductions" | "total";
 
@@ -26,6 +26,7 @@ export const INPUT_FIELDS: { key: InputField; label: string; required?: boolean 
   { key: "surname", label: "Surname" },
   { key: "fullName", label: "Full name (first and last name in one column)" },
   { key: "site", label: "Site / location" },
+  { key: "payType", label: "Pay type or role (each one gets its own Sage payment code)" },
   { key: "comment", label: "Comments" },
   { key: "basicHours", label: "Basic hours" },
   { key: "basicRate", label: "Basic hourly rate" },

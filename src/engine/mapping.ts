@@ -1,4 +1,4 @@
-import { parseNumber } from "./money";
+import { canonicalRef, parseNumber } from "./money";
 import { splitName } from "./names";
 import { INPUT_FIELDS, type ColumnMapping, type InputField, type Issue, type PayLine } from "./types";
 
@@ -31,11 +31,12 @@ export function guessHeaderRow(sheet: Sheet): number {
 /** Suggests a mapping from header names using simple synonyms. Staff confirm it before it is saved. */
 export function suggestColumns(headers: string[]): Partial<Record<InputField, string>> {
   const syn: Record<InputField, string[]> = {
-    employeeRef: ["employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "worksnumber", "worksno", "staffno", "staffid", "employeeid", "candidateid", "workerid", "ref", "id"],
+    employeeRef: ["paycode", "personnelref", "personnelno", "employeeno", "employeenumber", "empno", "employeeref", "employeereference", "payrollno", "worksnumber", "worksno", "staffno", "staffid", "employeeid", "candidateid", "workerid", "ref", "id"],
     forename: ["employeename", "forename", "firstname", "first", "givenname"],
     surname: ["surname", "lastname", "familyname"],
     fullName: ["name", "fullname", "candidate", "candidatename", "workername", "staffname", "employee"],
     site: ["site", "location", "venue", "branch", "store"],
+    payType: ["paylevel", "paytype", "role", "jobrole", "jobtitle", "position", "grade", "shifttype"],
     comment: ["comments", "comment", "notes", "note"],
     basicHours: ["basichours", "hours", "hrs", "hoursworked", "normalhours", "totalhours"],
     basicRate: ["basichourlyrate", "hourlyrate", "rate", "basicrate", "payrate"],
@@ -74,6 +75,13 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
       code: "HEADER_NOT_FOUND", severity: "blocker", clearableBy: "bureau",
       title: "This file isn't in the usual layout",
       detail: "None of the usual column headings are in this file. Open the file and match its columns.",
+    }] };
+  }
+  if (!mapping.columns.employeeRef) {
+    return { lines: [], headerRow, issues: [{
+      code: "HEADER_NOT_FOUND", severity: "blocker", clearableBy: "bureau",
+      title: "No employee number column chosen",
+      detail: "Choose which column holds the employee number, then the file can be read.",
     }] };
   }
   const header = sheet[headerRow].map(normHeader);
@@ -118,24 +126,29 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
   for (let r = headerRow + 1; r < sheet.length; r++) {
     const row = sheet[r] ?? [];
     const refRaw = get(row, "employeeRef");
-    const ref = String(refRaw ?? "").trim();
+    const ref = canonicalRef(refRaw);
     if (!ref || !/^[A-Za-z0-9-]+$/.test(ref) || /^total$/i.test(ref)) continue; // blank or totals row
     const rowNumber = r + 1;
     const siteText = String(get(row, "site") ?? get(row, "comment") ?? "");
     const rule = mapping.siteRules.find((s) => siteText.toUpperCase().includes(s.contains.toUpperCase()));
+    // A pay type column (e.g. "Pay Level": Day Guard, Night Guard, Holiday) decides the Sage code instead of the site.
+    // Each pay type becomes its own row in the Sage payment code table; pay types that mention holiday are holiday hours.
+    const payType = colIndex.payType !== undefined ? String(get(row, "payType") ?? "").trim().replace(/\s+/g, " ") : "";
+    const isHoliday = !!payType && /holiday|annual leave/i.test(payType);
     const totalCell = get(row, "total");
+    const hours = num(row, "basicHours", rowNumber), rate = num(row, "basicRate", rowNumber);
     lines.push({
       rowNumber,
       employeeRef: ref,
       ...names(row),
-      site: rule ? rule.site : mapping.defaultSite,
+      site: payType || (rule ? rule.site : mapping.defaultSite),
       comment: String(get(row, "comment") ?? "").trim(),
-      basicHours: num(row, "basicHours", rowNumber),
-      basicRate: num(row, "basicRate", rowNumber),
+      basicHours: isHoliday ? 0 : hours,
+      basicRate: isHoliday ? 0 : rate,
       overtimeHours: num(row, "overtimeHours", rowNumber),
       overtimeRate: num(row, "overtimeRate", rowNumber),
-      holidayHours: num(row, "holidayHours", rowNumber),
-      holidayRate: num(row, "holidayRate", rowNumber),
+      holidayHours: num(row, "holidayHours", rowNumber) + (isHoliday ? hours : 0),
+      holidayRate: isHoliday ? rate : num(row, "holidayRate", rowNumber),
       holidayPay: num(row, "holidayPay", rowNumber),
       tronc: num(row, "tronc", rowNumber),
       tips: num(row, "tips", rowNumber),

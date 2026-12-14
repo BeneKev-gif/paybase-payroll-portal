@@ -9,7 +9,7 @@ import { canAccessClient, endSession, requireStaff, requireUser, startSession, v
 import type { AppEnv } from "./types";
 import type { PayLine } from "../src/engine";
 import {
-  applyMapping, runChecks, totals, buildSageLines, sageCsv, sageTotal, checkBankFile,
+  applyMapping, canonicalRef, runChecks, totals, buildSageLines, sageCsv, sageTotal, checkBankFile,
   evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, answersFor, waitingOnClient, lineGross, reconcile, type Employee, type ClientConfig, type Sheet, type PaymentSummaryRow,
 } from "../src/engine";
 import { missedRun } from "../src/engine/employeeInfo";
@@ -129,7 +129,7 @@ app.get("/api/clients/:id/employees", async (c) => {
 });
 
 const employeeInput = z.object({
-  employeeRef: z.string().min(1), forename: z.string().min(1), surname: z.string().min(1),
+  employeeRef: z.string().min(1).transform(canonicalRef), forename: z.string().min(1), surname: z.string().min(1),
   dateOfBirth: z.string().nullable().optional(), niNumber: z.string().nullable().optional(),
   sortCode: z.string().nullable().optional(), accountNumber: z.string().nullable().optional(),
   isApprentice: z.boolean().optional(), apprenticeStartDate: z.string().nullable().optional(),
@@ -169,7 +169,7 @@ app.post("/api/clients/:id/employees/import", requireStaff, async (c) => {
  * NI number and start date, so only those are updated. Bank details and holiday balances are never touched here.
  */
 const sageEmployeeInput = z.object({
-  employeeRef: z.string().min(1), forename: z.string(), surname: z.string(),
+  employeeRef: z.string().min(1).transform(canonicalRef), forename: z.string(), surname: z.string(),
   dateOfBirth: z.string().nullable(), niNumber: z.string().nullable(), startDate: z.string().nullable(),
   niCategory: z.string().nullable().optional(), taxCode: z.string().nullable().optional(), payFrequency: z.string().nullable().optional(), payMethod: z.string().nullable().optional(),
 });
@@ -345,7 +345,7 @@ app.post("/api/clients/:id/employees/starter", async (c) => {
   if (!cl) return c.json({ error: "Not found" }, 404);
   const req = await readStarterRequest(c);
   const body = z.object({
-    employeeRef: z.string().trim().min(1).max(20), forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate.nullable().optional(),
+    employeeRef: z.string().trim().min(1).max(20).transform(canonicalRef), forename: z.string().min(1).max(80), surname: z.string().min(1).max(80), dateOfBirth: isoDate.nullable().optional(),
     niNumber: z.string().max(13).optional().default(""), startDate: isoDate.nullable().optional(),
     sortCode: z.string().max(10).optional().default(""), accountNumber: z.string().max(12).optional().default(""),
     checklist: starterChecklistInput,
@@ -377,7 +377,7 @@ app.post("/api/clients/:id/employees/starters", async (c) => {
   const cl = await loadClient(c, clientId);
   if (!cl) return c.json({ error: "Not found" }, 404);
   const { people } = z.object({ people: z.array(z.object({
-    employeeRef: z.string().trim().min(1).max(20), forename: z.string().max(80), surname: z.string().max(80), dateOfBirth: isoDate.nullable().optional(),
+    employeeRef: z.string().trim().min(1).max(20).transform(canonicalRef), forename: z.string().max(80), surname: z.string().max(80), dateOfBirth: isoDate.nullable().optional(),
     niNumber: z.string().max(13).optional().default(""), startDate: isoDate.nullable().optional(),
     sortCode: z.string().max(10).optional().default(""), accountNumber: z.string().max(12).optional().default(""),
     checklist: starterChecklistInput,
