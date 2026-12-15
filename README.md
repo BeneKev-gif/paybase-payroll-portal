@@ -17,6 +17,7 @@ A Next.js (App Router) app, built for Cloudflare Workers with [OpenNext](https:/
 | Screens and components | `src/screens` (one per page, client components), `src/components` (shared UI) |
 | API | `src/app/api/**/route.ts` — one route handler per endpoint, each wrapped in `route("public" \| "signed-in" \| "staff", …)` from `src/server/context.ts` (database, session check, error handling) |
 | Server helpers | `src/server` — `auth.ts` (session cookie), `password.ts`, `data.ts` (shared queries and checks), `db/schema.ts` (Drizzle) |
+| Hosting layer | `src/server/platform.ts` — the only file that touches Cloudflare (D1 database, R2 files, session secret). Handlers get `ctx.db` and `ctx.files` |
 | Payroll engine (mapping, checks, Sage import, bank file, checklist) | `src/lib/engine` — pure TypeScript, runs in the browser and on the server, covered by `tests/` |
 | Browser helpers | `src/lib` — `api.ts` (fetch wrapper), `session.tsx`, `brand.ts`, `status.ts` |
 | Database | Cloudflare D1 (SQLite), EU jurisdiction, migrations in `migrations/`. Bindings are read with `getCloudflareContext()`; types in `src/env.d.ts` |
@@ -24,6 +25,13 @@ A Next.js (App Router) app, built for Cloudflare Workers with [OpenNext](https:/
 
 Screens fetch from `/api` in the browser (client components), as the earlier single-page app did, so behaviour is unchanged.
 Moving data loading into server components is possible page by page later.
+
+### Moving to AWS later
+The plan is to move to AWS eventually. What changes:
+- `src/server/platform.ts`: S3 instead of R2 (two methods), another Drizzle driver instead of D1.
+- `src/server/db/schema.ts` and `migrations/`: SQLite today. For Postgres (RDS/Aurora) the schema is rewritten with `drizzle-orm/pg-core` and the data copied across.
+- Build and deploy: `@opennextjs/aws` (or Amplify Hosting) instead of `@opennextjs/cloudflare`, and a new deploy workflow. `wrangler.jsonc` and `open-next.config.ts` go.
+Route handlers, screens and the payroll engine do not change.
 
 ### Checks in the test run
 Missing employee, missing NI / date of birth / bank details, bank details of the wrong length, names that differ between rows or from the payroll record, leavers being paid, hours or rates missing, unusually high hours, row totals that do not add up, totals that differ from the client's figure, employees missing from the file, **National Minimum Wage** (whole pay period, all sites combined, tronc and tips excluded, age band from date of birth at period start, apprentice rate), **holiday pay** (per client rule, including 12.07% accrual with balances rolled forward on completion).

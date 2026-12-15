@@ -157,7 +157,7 @@ export async function storeChecklistPdf(ctx: Ctx, clientId: string, payRunId: st
   const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
   if (String.fromCharCode(...head) !== "%PDF-") throw new Error("Not a PDF");
   const key = `clients/${clientId}/starters/${crypto.randomUUID()}.pdf`;
-  await ctx.env.FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: "application/pdf" } });
+  await ctx.files.put(key, await file.arrayBuffer(), "application/pdf");
   const [doc] = await ctx.db.insert(documents).values({ clientId, payRunId, name: `Starter checklist ${employeeRef}.pdf`, kind: "starter_checklist", storageKey: key, visibleToClient: true, uploadedBy: ctx.user.name }).returning();
   return { starterChecklistDoc: doc.id };
 }
@@ -189,7 +189,7 @@ export async function refreshReconciliation(ctx: Ctx, run: typeof payRuns.$infer
   if (!summary?.length || !run.lines) return null;
   const db = ctx.db;
   const [bankDoc] = await db.select().from(documents).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "bank_file"))).orderBy(desc(documents.createdAt)).limit(1);
-  const obj = bankDoc ? await ctx.env.FILES.get(bankDoc.storageKey) : null;
+  const obj = bankDoc ? await ctx.files.get(bankDoc.storageKey) : null;
   const bank = obj ? parseAnyBankCsv(await obj.text()) : null;
   const emps = await db.select().from(employees).where(eq(employees.clientId, run.clientId));
   return reconcile({ approvedLines: run.lines, summary, bank, employees: emps as Employee[] });

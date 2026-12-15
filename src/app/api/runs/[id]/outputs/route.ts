@@ -20,7 +20,7 @@ export const POST = route<{ id: string }>("staff", async (ctx) => {
     bankCheck = checkBankFile(parsed, { netPay, employees: run.totals?.employees });
     matches = netPay !== undefined && parsed.total === netPay;
     const key = `${run.clientId}/${run.id}/bank-${Date.now()}.csv`;
-    await ctx.env.FILES.put(key, text);
+    await ctx.files.put(key, text);
     await ctx.db.insert(documents).values({ clientId: run.clientId, payRunId: run.id, name: bank.name, kind: "bank_file", storageKey: key, visibleToClient: false, uploadedBy: ctx.user.name });
   }
   const reconciliation = await refreshReconciliation(ctx, run, run.sageSummary);

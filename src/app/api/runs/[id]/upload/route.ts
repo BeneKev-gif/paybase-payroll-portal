@@ -31,16 +31,16 @@ export const POST = route<{ id: string }>("signed-in", async (ctx) => {
   let adjSheets: { name: string; data: Sheet }[] | null = adjText ? JSON.parse(String(adjText)) : null;
   if (adjSheets) {
     const key = `${run.clientId}/${run.id}/adjustments-v${version}.json`;
-    await ctx.env.FILES.put(key, JSON.stringify(adjSheets));
+    await ctx.files.put(key, JSON.stringify(adjSheets));
     if (adjFile) {
       const fileKey = `${run.clientId}/${run.id}/adjustments-v${version}-${adjFile.name.replace(/[^\w.-]/g, "_")}`;
-      await ctx.env.FILES.put(fileKey, await adjFile.arrayBuffer());
+      await ctx.files.put(fileKey, await adjFile.arrayBuffer());
       await db.insert(documents).values({ clientId: run.clientId, payRunId: run.id, name: `${adjFile.name} (version ${version})`, kind: "source", storageKey: fileKey, visibleToClient: true, uploadedBy: ctx.user.name });
     }
     await db.insert(documents).values({ clientId: run.clientId, payRunId: run.id, name: `Adjustment sheet as read (version ${version})`, kind: "adjustments", storageKey: key, visibleToClient: false, uploadedBy: ctx.user.name });
   } else {
     const [last] = await db.select().from(documents).where(and(eq(documents.payRunId, run.id), eq(documents.kind, "adjustments"))).orderBy(desc(documents.createdAt)).limit(1);
-    const obj = last ? await ctx.env.FILES.get(last.storageKey) : null;
+    const obj = last ? await ctx.files.get(last.storageKey) : null;
     adjSheets = obj ? JSON.parse(await obj.text()) : null;
   }
   const adj = adjSheets ? readAdjustmentWorkbook(adjSheets) : null;
@@ -52,7 +52,7 @@ export const POST = route<{ id: string }>("signed-in", async (ctx) => {
   let sourceFileKey: string | null = null;
   if (file) {
     sourceFileKey = `${run.clientId}/${run.id}/source-v${version}-${file.name.replace(/[^\w.-]/g, "_")}`;
-    await ctx.env.FILES.put(sourceFileKey, await file.arrayBuffer());
+    await ctx.files.put(sourceFileKey, await file.arrayBuffer());
     await db.insert(documents).values({ clientId: run.clientId, payRunId: run.id, name: `${file.name} (version ${version})`, kind: "source", storageKey: sourceFileKey, visibleToClient: true, uploadedBy: ctx.user.name });
   }
 

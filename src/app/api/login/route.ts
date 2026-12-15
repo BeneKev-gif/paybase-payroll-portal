@@ -10,6 +10,6 @@ export const POST = route("public", async (ctx) => {
   const [u] = await ctx.db.select().from(users).where(eq(users.email, body.data.email.toLowerCase()));
   if (!u || !(await verifyPassword(body.data.password, u.passwordHash))) return json({ error: "Email or password is wrong" }, 401);
   const session: SessionUser = { id: u.id, name: u.name, email: u.email, role: u.role, clientId: u.clientId };
-  await startSession(ctx.env, session, ctx.req.nextUrl.protocol === "https:");
+  await startSession(ctx.sessionSecret, session, ctx.req.nextUrl.protocol === "https:");
   return json(session);
 });
