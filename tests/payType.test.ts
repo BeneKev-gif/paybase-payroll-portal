@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyMapping, buildSageLines, canonicalRef, round2, runChecks, suggestColumns, totals, sageTotal } from "../src/engine";
-import type { ClientConfig } from "../src/engine";
+import { applyMapping, buildSageLines, canonicalRef, round2, runChecks, suggestColumns, totals, sageTotal } from "@/lib/engine";
+import type { ClientConfig } from "@/lib/engine";
 
 // Synthetic data only, in the layout of a shift-system export: one row per shift, pay type in its own column.
 const header = ["Pay Run", "Branch", "Employee Name", "Pay Code", "Date and Time", "Site", "Pay Level", "Hours Type", "Rate", "Hours", "Total"];

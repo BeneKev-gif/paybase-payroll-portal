@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSageEmployeeDetails, parsePaymentSummaryPart1, mergePaymentSummaryPart2, parseAnyBankCsv, parseBacsReport, reconcile, lineGross, type PayLine } from "../src/engine";
+import { parseSageEmployeeDetails, parsePaymentSummaryPart1, mergePaymentSummaryPart2, parseAnyBankCsv, parseBacsReport, reconcile, lineGross, type PayLine } from "@/lib/engine";
 
 const line = (p: Partial<PayLine>): PayLine => ({ rowNumber: 1, employeeRef: "1", forename: "Ann", surname: "Able", site: "Main", comment: "", basicHours: 0, basicRate: 0, overtimeHours: 0, overtimeRate: 0, holidayHours: 0, holidayRate: 0, tronc: 0, tips: 0, bonus: 0, ssp: 0, deductions: 0, total: null, ...p });
 
