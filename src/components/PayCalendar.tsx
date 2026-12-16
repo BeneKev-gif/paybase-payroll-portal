@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api } from "@/lib/api";
+import { cutoffDay } from "@/lib/engine/employeeInfo";
 import { calendarProblem, nthPeriod, upcomingPeriods, type ClientConfig, type PayCalendar as Cal } from "@/lib/engine";
 
 const DAYS: Record<string, number> = { weekly: 7, fortnightly: 14, "four-weekly": 28 };
@@ -12,8 +13,8 @@ const endFor = (freq: string, start: string) => {
   return d.toISOString().slice(0, 10);
 };
 const nice = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-/** Same rule as the server (defaultDeadlines): hours due 48 hours before pay day, so by the end of the day three days before. */
-const hoursDue = (payDate: string) => `${nice(addDays(payDate, -3))}, end of day`;
+/** Same rule as the server (defaultDeadlines): 48 working hours before pay day. */
+const hoursDue = (payDate: string) => `${nice(cutoffDay(payDate))}, end of day`;
 
 /**
  * The payroll's pay calendar: staff enter the first period and pay date once, and each payroll then opens by itself.

@@ -109,7 +109,7 @@ export const sageEmployeeInput = z.object({
 /** Default deadlines: hours due 4 days before pay day at 12:00, approval the day before at 15:00 (UK time, winter offset). */
 export function defaultDeadlines(payDate: string, dataDueAt?: string, approveBy?: string) {
   const at = (days: number, hh: string) => { const d = new Date(`${payDate}T${hh}:00Z`); d.setUTCDate(d.getUTCDate() - days); return d; };
-  // Kevin's rule: hours and changes are due 48 hours before pay day (the same cut-off that sends late changes to the next payroll).
+  // Kevin's rule: hours and changes are due 48 working hours before pay day (the same cut-off that sends late changes to the next payroll).
   return { dataDueAt: dataDueAt ? new Date(dataDueAt) : cutoffAt(payDate), approveBy: approveBy ? new Date(approveBy) : at(1, "15:00") };
 }
 
