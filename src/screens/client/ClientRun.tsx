@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { downloadTemplate } from "@/components/template";
 import Link from "next/link";
 import { api, date, dateTime, gbp } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -131,6 +132,12 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
         {!wb ? (
           <>
             <Dropzone accept=".xlsx,.csv" onFiles={(fs) => pick(fs[0])} title="Drop your spreadsheet here, or click to choose it" hint="Excel or CSV, exactly as your system or your manager produces it" />
+            {client.config?.onboarding?.lane === "template" && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+                <span className="flex-1 text-slate-600">Need this {periodName(client.config?.payFrequency)}'s spreadsheet? Your people are already in it: just add the hours.</span>
+                <button className="btn-ghost" onClick={() => downloadTemplate(client.name, staffList)}>Download your spreadsheet</button>
+              </div>
+            )}
             <p className="text-sm text-slate-500">Late change after you've sent it? Just send the whole sheet again. We keep every version, so nothing is lost.</p>
           </>
         ) : read && (

@@ -1,6 +1,7 @@
 import { and, asc } from "drizzle-orm";
 import { route, json } from "@/server/context";
 import { clients, payRuns, issues, messages } from "@/server/db/schema";
+import { LANES } from "@/lib/engine/onboarding";
 
 /**
  * Staff work queue: every open payroll sorted into "needs you", "waiting on client" and "on track",
@@ -8,7 +9,8 @@ import { clients, payRuns, issues, messages } from "@/server/db/schema";
  */
 export const GET = route("staff", async (ctx) => {
   const db = ctx.db;
-  const cls = await db.select({ id: clients.id, name: clients.name }).from(clients);
+  const cls = await db.select({ id: clients.id, name: clients.name, config: clients.config }).from(clients);
+  const proofIds = new Set(cls.map((c) => c.config.onboarding?.proofRunId).filter(Boolean));
   const name = (id: string) => cls.find((x) => x.id === id)?.name ?? "";
   const runs = (await db.select().from(payRuns).orderBy(asc(payRuns.payDate))) as (typeof payRuns.$inferSelect)[];
   const allIssues = await db.select({ payRunId: issues.payRunId, version: issues.version, status: issues.status, severity: issues.severity, clearableBy: issues.clearableBy, clientAnswer: issues.clientAnswer }).from(issues);
@@ -17,6 +19,7 @@ export const GET = route("staff", async (ctx) => {
   const today = new Date().toISOString().slice(0, 10);
   const soon = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
   for (const r of runs) {
+    if (proofIds.has(r.id)) continue;
     if (r.status === "completed" && r.payDate < new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)) continue;
     const iss = allIssues.filter((i) => i.payRunId === r.id && i.version === r.version && i.severity !== "info");
     const open = iss.filter((i) => i.status === "open");
@@ -50,6 +53,11 @@ export const GET = route("staff", async (ctx) => {
     const thread = msgs.filter((m) => m.clientId === cl.id);
     const last = thread[thread.length - 1];
     if (last && last.authorRole === "client") items.push({ bucket: "needs_you", kind: "message", clientId: cl.id, clientName: cl.name, runId: last.payRunId ?? undefined, reason: `Client asked: "${last.body.slice(0, 120)}"`, action: "Reply", due: null });
+  }
+  // Clients still being set up: one item each, until they go live.
+  for (const cl of cls) {
+    const ob = cl.config.onboarding;
+    if (ob && !ob.liveAt) items.push({ bucket: "needs_you", kind: "setup", clientId: cl.id, clientName: cl.name, reason: `Setting up (${LANES.find((l) => l.key === ob.lane)?.name.toLowerCase()}). Not live yet.`, action: "Continue setup", due: null });
   }
   const order = (i: (typeof items)[number]) => `${i.urgent ? 0 : 1}${i.payDate ?? "9999"}`;
   items.sort((a, b) => order(a).localeCompare(order(b)));

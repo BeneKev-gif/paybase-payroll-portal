@@ -1,16 +1,19 @@
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { route, json } from "@/server/context";
-import { canAccessClient } from "@/server/auth";
 import { payRuns } from "@/server/db/schema";
-import { audit, defaultDeadlines } from "@/server/data";
+import { audit, defaultDeadlines, loadClient } from "@/server/data";
 import { totals } from "@/lib/engine";
 
 // ---------- Pay runs ----------
 export const GET = route<{ id: string }>("signed-in", async (ctx) => {
-  if (!canAccessClient(ctx.user, ctx.params.id)) return json({ error: "Not found" }, 404);
-  return json(await ctx.db.select({ id: payRuns.id, label: payRuns.label, status: payRuns.status, payDate: payRuns.payDate, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, totals: payRuns.totals, netPay: payRuns.netPay, dataDueAt: payRuns.dataDueAt, approveBy: payRuns.approveBy, clientApprovedAt: payRuns.clientApprovedAt })
-    .from(payRuns).where(eq(payRuns.clientId, ctx.params.id)).orderBy(desc(payRuns.payDate)));
+  const cl = await loadClient(ctx, ctx.params.id);
+  if (!cl) return json({ error: "Not found" }, 404);
+  const proofId = cl.config.onboarding?.proofRunId;
+  const rows = await ctx.db.select({ id: payRuns.id, label: payRuns.label, status: payRuns.status, payDate: payRuns.payDate, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, totals: payRuns.totals, netPay: payRuns.netPay, dataDueAt: payRuns.dataDueAt, approveBy: payRuns.approveBy, clientApprovedAt: payRuns.clientApprovedAt })
+    .from(payRuns).where(eq(payRuns.clientId, ctx.params.id)).orderBy(desc(payRuns.payDate));
+  // The setup proof run is a past payroll replayed by staff: the client never sees it. Staff see it marked.
+  return json(rows.filter((r) => ctx.user.role === "staff" || r.id !== proofId).map((r) => (r.id === proofId ? { ...r, proof: true } : r)));
 });
 
 export const POST = route<{ id: string }>("staff", async (ctx) => {

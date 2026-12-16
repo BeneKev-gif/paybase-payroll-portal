@@ -38,6 +38,11 @@ export async function upsertEmployees(db: any, rows: EmployeeRow[]) {
 export async function loadRun(ctx: Ctx, runId: string) {
   const [run] = await ctx.db.select().from(payRuns).where(eq(payRuns.id, runId));
   if (!run || !canAccessClient(ctx.user, run.clientId)) return null;
+  if (ctx.user.role === "client") {
+    // A setup proof run (a past payroll staff replay to check the setup) is never shown to the client.
+    const [cl] = await ctx.db.select({ config: clients.config }).from(clients).where(eq(clients.id, run.clientId));
+    if (cl?.config.onboarding?.proofRunId === run.id) return null;
+  }
   return run as typeof payRuns.$inferSelect;
 }
 
@@ -202,12 +207,20 @@ export const summaryRow = z.object({
   niableEarnings: z.number().optional(), employerNic: z.number().optional(), employerPension: z.number().optional(), taxCode: z.string().optional(), niCategory: z.string().optional(),
 });
 
+/** The client's setup proof run, if any (see engine/onboarding). */
+export async function proofRunId(ctx: Pick<Ctx, "db">, clientId: string) {
+  const [cl] = await ctx.db.select({ config: clients.config }).from(clients).where(eq(clients.id, clientId));
+  return cl?.config.onboarding?.proofRunId ?? null;
+}
+
 // ---------- Checklist ----------
 export async function checklistFor(ctx: Ctx, run: typeof payRuns.$inferSelect) {
   const iss = await currentIssues(ctx, run);
   const docs = await ctx.db.select().from(documents).where(eq(documents.payRunId, run.id));
   const [prev] = await ctx.db.select().from(payRuns).where(and(eq(payRuns.clientId, run.clientId))).orderBy(desc(payRuns.payDate));
-  const previous = (await ctx.db.select().from(payRuns).where(eq(payRuns.clientId, run.clientId)).orderBy(desc(payRuns.payDate))).find((r: any) => r.payDate < run.payDate);
+  const proofId = await proofRunId(ctx, run.clientId);
+  // The setup proof run is a replay of a past payroll, never finalised: it isn't "the previous payroll".
+  const previous = (await ctx.db.select().from(payRuns).where(eq(payRuns.clientId, run.clientId)).orderBy(desc(payRuns.payDate))).find((r: any) => r.payDate < run.payDate && r.id !== proofId);
   const ssp = run.totals ? (run.lines ?? []).reduce((a, l) => a + l.ssp, 0) : 0;
   const state = evaluateChecklist({
     previousRunFinalised: previous ? previous.status === "completed" : true,

@@ -35,11 +35,16 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
     if (i >= 0) entries[i] = row; else entries.push(row);
     setCfg({ ...cfg, adjustments: { ...adj, [kind]: Object.fromEntries(entries) } });
   };
+  // Columns in the sample nobody matched: saved as "not used", so any other new column later stops the payroll.
+  const mappedNames = new Set(Object.values(cfg.mapping.columns).filter(Boolean).map((h) => normHeader(h!)));
+  const notUsed = sheet ? headers.filter((h) => !mappedNames.has(normHeader(h))) : null;
+  const template = !!cfg.mapping.siteFromColumn && cfg.onboarding?.lane === "template";
   const unmappedSites = preview ? [...new Set(preview.lines.map((l) => l.site))].filter((s) => !sites.includes(s)) : [];
 
   return (
     <div className="grid gap-6 lg:grid-cols-5">
       <div className="space-y-6 lg:col-span-3">
+        {template && <div className="card border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">This client uses our standard template, so its columns are fixed and steps 1 to 3 need nothing. Only the Sage codes (step 4) and rules (step 5) are set per client.</div>}
         <div className="card p-6">
           <h3 className="font-semibold">1. Load a sample of this client's report</h3>
           <p className="mb-3 text-sm text-slate-500">The file stays in your browser. It is only used to read the column headings and preview the result.</p>
@@ -64,6 +69,14 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
               );
             })}
           </div>
+          {notUsed && (
+            <div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm">
+              <div className="font-semibold">{notUsed.length ? `Not used: ${notUsed.length} column${notUsed.length === 1 ? "" : "s"}` : "Every column is matched"}</div>
+              {notUsed.length > 0 && <p className="mt-1 text-slate-600">{notUsed.join(", ")}</p>}
+              <p className="mt-1 text-xs text-slate-500">Saved with the layout. If any of these holds pay, match it above. Any other column with figures that turns up later stops the payroll for someone to look at, instead of that pay being left out.</p>
+            </div>
+          )}
+          {!sheet && cfg.mapping.ignoredColumns && cfg.mapping.ignoredColumns.length > 0 && <p className="mt-3 text-xs text-slate-500">Set aside as not used: {cfg.mapping.ignoredColumns.join(", ")}</p>}
         </div>
 
         <div className="card p-6">
@@ -158,7 +171,7 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
         </div>
 
         <div className="flex items-center gap-3">
-          <button className="btn-primary" onClick={async () => { await api(`/clients/${client.id}/config`, { method: "PUT", json: cfg }); setSaved(true); onSaved(); setTimeout(() => setSaved(false), 2500); }}>Save mapping and rules</button>
+          <button className="btn-primary" onClick={async () => { await api(`/clients/${client.id}/config`, { method: "PUT", json: notUsed ? { ...cfg, mapping: { ...cfg.mapping, ignoredColumns: notUsed } } : cfg }); setSaved(true); onSaved(); setTimeout(() => setSaved(false), 2500); }}>Save mapping and rules</button>
           {saved && <span className="text-sm text-emerald-600">Saved. Every change is recorded in the audit trail.</span>}
         </div>
       </div>
