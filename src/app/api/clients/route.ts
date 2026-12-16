@@ -2,7 +2,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { route, json } from "@/server/context";
 import { clients, payRuns } from "@/server/db/schema";
-import { audit } from "@/server/data";
+import { audit, openCalendarRuns } from "@/server/data";
 import { copyLayout, newClientConfig } from "@/lib/engine";
 
 // ---------- Clients ----------
@@ -10,6 +10,7 @@ export const GET = route("signed-in", async (ctx) => {
   const u = ctx.user;
   const db = ctx.db;
   const rows = u.role === "staff" ? await db.select().from(clients).orderBy(asc(clients.name)) : await db.select().from(clients).where(eq(clients.id, u.clientId!));
+  await openCalendarRuns(db, rows);
   const runs = await db.select().from(payRuns).orderBy(desc(payRuns.payDate));
   const proofIds = new Set(rows.map((cl) => cl.config.onboarding?.proofRunId).filter(Boolean));
   const key = (cl: (typeof rows)[number]) => `${cl.config.employer?.name ?? cl.name}|${cl.name}`.toLowerCase();

@@ -2,7 +2,7 @@ import { and, count, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { route, json, type Ctx } from "@/server/context";
 import { clients, employees, payRuns, users } from "@/server/db/schema";
-import { audit, employerPayrolls, loadClient } from "@/server/data";
+import { audit, employerPayrolls, loadClient, openCalendarRuns } from "@/server/data";
 import { hashPassword } from "@/server/password";
 import { changeLane, copyLayout, readyToGoLive, setupSteps, type ClientConfig, type SetupFacts } from "@/lib/engine";
 
@@ -110,11 +110,13 @@ export const POST = route<{ id: string }>("staff", async (ctx) => {
     case "go-live": {
       const f = await facts(ctx, cl);
       if (!readyToGoLive(setupSteps(config, f.facts))) return json({ error: "Some setup steps aren't done yet." }, 400);
+      if (!config.payCalendar) return json({ error: "Enter the first pay date, so their payrolls open by themselves." }, 400);
       o.liveAt = at; o.liveBy = by;
       break;
     }
   }
   await ctx.db.update(clients).set({ config }).where(eq(clients.id, cl.id));
+  if (a.action === "go-live") extra.opened = await openCalendarRuns(ctx.db, [{ id: cl.id, config }]);
   await audit(ctx, `Client setup: ${a.action}${"step" in a ? ` ${a.step}` : ""}`, { clientId: cl.id }, { ...a, ...extra });
   return json({ ok: true, ...extra });
 });

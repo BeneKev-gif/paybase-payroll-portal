@@ -2,6 +2,7 @@ import { and, asc } from "drizzle-orm";
 import { route, json } from "@/server/context";
 import { clients, payRuns, issues, messages } from "@/server/db/schema";
 import { LANES } from "@/lib/engine/onboarding";
+import { openCalendarRuns } from "@/server/data";
 
 /**
  * Staff work queue: every open payroll sorted into "needs you", "waiting on client" and "on track",
@@ -11,6 +12,7 @@ export const GET = route("staff", async (ctx) => {
   const db = ctx.db;
   const cls = await db.select({ id: clients.id, name: clients.name, config: clients.config }).from(clients);
   const proofIds = new Set(cls.map((c) => c.config.onboarding?.proofRunId).filter(Boolean));
+  await openCalendarRuns(db, cls);
   const name = (id: string) => cls.find((x) => x.id === id)?.name ?? "";
   const runs = (await db.select().from(payRuns).orderBy(asc(payRuns.payDate))) as (typeof payRuns.$inferSelect)[];
   const allIssues = await db.select({ payRunId: issues.payRunId, version: issues.version, status: issues.status, severity: issues.severity, clearableBy: issues.clearableBy, clientAnswer: issues.clientAnswer }).from(issues);

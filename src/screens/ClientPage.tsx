@@ -8,6 +8,7 @@ import { useSession } from "@/lib/session";
 import { Empty, Modal, StatusPill, Tabs } from "@/components/ui";
 import { Messages } from "@/components/Messages";
 import { MappingEditor } from "@/components/MappingEditor";
+import { PayCalendar } from "@/components/PayCalendar";
 import { AddStarter } from "@/components/AddStarter";
 import { EditEmployee } from "@/components/EditEmployee";
 import { cutoffAt, missedRun, missingEmployeeInfo, requiredDetails, type InfoField } from "@/lib/engine/employeeInfo";
@@ -47,7 +48,7 @@ export function ClientPage() {
       </div>
       <Tabs value={t} onChange={(k) => router.push(`/clients/${id}/${k}`)} tabs={tabs} />
       {t === "setup" && staff && <Onboarding client={client} onChanged={load} />}
-      {t === "runs" && <Runs clientId={client.id} staff={!!staff} />}
+      {t === "runs" && <Runs client={client} staff={!!staff} onConfigChanged={load} />}
       {t === "employees" && <Employees clientId={client.id} staff={!!staff} savedMap={client.config?.starterColumns} required={requiredDetails(client.config)} onConfigChanged={load} />}
       {t === "mapping" && staff && <MappingEditor client={client} onSaved={load} />}
       {t === "messages" && <Messages clientId={client.id} />}
@@ -56,7 +57,8 @@ export function ClientPage() {
   );
 }
 
-function Runs({ clientId, staff }: { clientId: string; staff: boolean }) {
+function Runs({ client, staff, onConfigChanged }: { client: any; staff: boolean; onConfigChanged: () => void }) {
+  const clientId = client.id;
   const [runs, setRuns] = useState<any[]>([]);
   const [show, setShow] = useState(false);
   const [f, setF] = useState({ label: "", periodStart: "", periodEnd: "", payDate: "" });
@@ -64,7 +66,18 @@ function Runs({ clientId, staff }: { clientId: string; staff: boolean }) {
   useEffect(() => { load(); }, [clientId]);
   return (
     <div className="space-y-4">
-      {staff && <div className="flex justify-end"><button className="btn-primary" onClick={() => setShow(true)}>Open new pay run</button></div>}
+      {staff && (
+        <div className="card space-y-3 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-semibold">Pay calendar</h3>
+              <p className="text-sm text-slate-500">{client.config.payCalendar ? "Each payroll opens by itself. The next one is always open, so the client can send hours." : "Not set: payrolls only open when someone opens them here."}</p>
+            </div>
+            <button className="btn-ghost" onClick={() => setShow(true)}>Open an extra pay run</button>
+          </div>
+          <PayCalendar client={client} onSaved={() => { onConfigChanged(); load(); }} />
+        </div>
+      )}
       {runs.length === 0 ? <Empty>No pay runs yet.</Empty> : (
         <div className="card overflow-hidden">
           <table className="w-full"><thead className="bg-slate-50"><tr><th className="th">Pay run</th><th className="th">Period</th><th className="th">Pay date</th><th className="th">Gross</th><th className="th">Stage</th></tr></thead>

@@ -6,6 +6,7 @@ import { canAccessClient } from "@/server/auth";
 import { clients, employees, payRuns, issues, documents, auditLog, type RunStatus } from "@/server/db/schema";
 import { type PayLine, canonicalRef, evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, lineGross, reconcile, type Employee, type PaymentSummaryRow } from "@/lib/engine";
 import { missedRun } from "@/lib/engine/employeeInfo";
+import { isLive, periodsToOpen } from "@/lib/engine";
 
 export const audit = (ctx: Pick<Ctx, "db" | "user">, action: string, ids: { clientId?: string | null; payRunId?: string | null }, detail?: unknown) =>
   ctx.db.insert(auditLog).values({ actor: `${ctx.user.name} (${ctx.user.role})`, action, clientId: ids.clientId ?? null, payRunId: ids.payRunId ?? null, detail: detail ?? null });
@@ -254,4 +255,35 @@ export async function checklistFor(ctx: Ctx, run: typeof payRuns.$inferSelect) {
   }, run.checklistManual);
   void prev;
   return CHECKLIST_V6.map((d) => ({ ...d, ...state.find((s) => s.id === d.id)! }));
+}
+
+/** Same id for the same client and period, so two requests opening the same payroll at once make one run, not two. */
+async function calendarRunId(clientId: string, periodStart: string) {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`paycal:${clientId}:${periodStart}`)));
+  const x = [...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-5${x.slice(13, 16)}-a${x.slice(17, 20)}-${x.slice(20, 32)}`;
+}
+
+/**
+ * Opens any payroll a live client's pay calendar says should be open by now (see engine/payCalendar):
+ * the next payroll is always open, so the client always has somewhere to send hours. Run whenever runs are listed.
+ */
+export async function openCalendarRuns(db: Ctx["db"], cls: { id: string; config: import("@/lib/engine").ClientConfig }[]) {
+  const due = cls.filter((c) => c.config.payCalendar && isLive(c.config));
+  if (!due.length) return 0;
+  const today = new Date().toISOString().slice(0, 10);
+  let opened = 0;
+  for (const c of due) {
+    const proof = c.config.onboarding?.proofRunId;
+    const existing = (await db.select({ id: payRuns.id, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, payDate: payRuns.payDate }).from(payRuns).where(eq(payRuns.clientId, c.id))).filter((r) => r.id !== proof);
+    for (const p of periodsToOpen(c.config.payFrequency, c.config.payCalendar!, existing, today)) {
+      const id = await calendarRunId(c.id, p.periodStart);
+      const res = await db.insert(payRuns).values({ id, clientId: c.id, label: p.label, periodStart: p.periodStart, periodEnd: p.periodEnd, payDate: p.payDate, ...defaultDeadlines(p.payDate) }).onConflictDoNothing().returning({ id: payRuns.id });
+      if (res.length) {
+        opened++;
+        await db.insert(auditLog).values({ actor: "Pay calendar", action: "Pay run opened by the pay calendar", clientId: c.id, payRunId: id, detail: p });
+      }
+    }
+  }
+  return opened;
 }

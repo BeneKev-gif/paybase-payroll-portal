@@ -2,13 +2,14 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { route, json } from "@/server/context";
 import { payRuns } from "@/server/db/schema";
-import { audit, defaultDeadlines, loadClient } from "@/server/data";
+import { audit, defaultDeadlines, loadClient, openCalendarRuns } from "@/server/data";
 import { totals } from "@/lib/engine";
 
 // ---------- Pay runs ----------
 export const GET = route<{ id: string }>("signed-in", async (ctx) => {
   const cl = await loadClient(ctx, ctx.params.id);
   if (!cl) return json({ error: "Not found" }, 404);
+  await openCalendarRuns(ctx.db, [cl]);
   const proofId = cl.config.onboarding?.proofRunId;
   const rows = await ctx.db.select({ id: payRuns.id, label: payRuns.label, status: payRuns.status, payDate: payRuns.payDate, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, totals: payRuns.totals, netPay: payRuns.netPay, dataDueAt: payRuns.dataDueAt, approveBy: payRuns.approveBy, clientApprovedAt: payRuns.clientApprovedAt })
     .from(payRuns).where(eq(payRuns.clientId, ctx.params.id)).orderBy(desc(payRuns.payDate));

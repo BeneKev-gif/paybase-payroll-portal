@@ -10,6 +10,7 @@ import { readWorkbook } from "@/components/sheet";
 import { downloadTemplate } from "@/components/template";
 import { MappingEditor } from "@/components/MappingEditor";
 import { EmployeeImport } from "@/components/EmployeeImport";
+import { PayCalendar } from "@/components/PayCalendar";
 import { LANES, applyMapping, readAdjustmentWorkbook, type ClientConfig, type Lane, type SetupStep } from "@/lib/engine";
 import { ReportFormatError, mergePaymentSummaryPart2, parsePaymentSummaryPart1 } from "@/lib/engine/sageReports";
 
@@ -134,12 +135,19 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
         })}
       </ol>
 
-      <div className={`card flex flex-wrap items-center justify-between gap-4 p-6 ${s.ready ? "border-emerald-300 bg-emerald-50" : ""}`}>
+      <div className={`card space-y-4 p-6 ${s.ready && client.config.payCalendar ? "border-emerald-300 bg-emerald-50" : ""}`}>
         <div>
-          <h3 className="font-semibold">{s.ready ? `${client.name} is ready to go live` : "Go live"}</h3>
-          <p className="text-sm text-slate-600">{s.ready ? "Their payrolls then show on Today like everyone else's." : `${s.steps.length - done} step${s.steps.length - done === 1 ? "" : "s"} still to do.`}</p>
+          <h3 className="font-semibold">Pay calendar</h3>
+          <p className="text-sm text-slate-600">From Go live, each payroll opens by itself, so {client.name} always has somewhere to send hours. Nobody has to remember to open one.</p>
         </div>
-        <button className="btn-go btn-lg" disabled={!s.ready} onClick={() => act({ action: "go-live" })}>Go live</button>
+        <PayCalendar client={client} onSaved={onChanged} />
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4">
+          <div>
+            <h3 className="font-semibold">{s.ready && client.config.payCalendar ? `${client.name} is ready to go live` : "Go live"}</h3>
+            <p className="text-sm text-slate-600">{!s.ready ? `${s.steps.length - done} step${s.steps.length - done === 1 ? "" : "s"} still to do.` : !client.config.payCalendar ? "Save the pay calendar above first." : "Their first payroll opens straight away and shows on Today like everyone else's."}</p>
+          </div>
+          <button className="btn-go btn-lg" disabled={!s.ready || !client.config.payCalendar} onClick={() => act({ action: "go-live" })}>Go live</button>
+        </div>
       </div>
 
       {made && <LoginMade made={made} lane={ob.lane} onClose={() => setMade(null)} />}
@@ -373,7 +381,7 @@ function Live({ client, ob, steps }: { client: { id: string; name: string; confi
       <div className="card p-6 text-sm text-slate-600">
         <h3 className="font-semibold text-ink">What happens next</h3>
         <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>Open each payroll on <Link className="font-semibold text-brand-700" href={`/clients/${client.id}/runs`}>Pay runs</Link>. The client sees the deadline, 48 hours before pay day.</li>
+          <li>Each payroll opens by itself from the pay calendar, and shows on <Link className="font-semibold text-brand-700" href={`/clients/${client.id}/runs`}>Pay runs</Link>. Change the calendar there if their pay dates move.</li>
           <li>{ob.lane === "template" ? "The client downloads the template from their payroll page, with their people already in it." : "If the client changes their file, the payroll stops and asks someone to match the new column. Nothing is guessed."}</li>
           <li>Watch the first two payrolls closely: the proof run checked one past payroll, not every situation.</li>
         </ul>

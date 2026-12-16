@@ -86,6 +86,8 @@ export interface ClientConfig {
   requiredDetails?: string[];
   clientName: string;
   payFrequency: "weekly" | "fortnightly" | "four-weekly" | "monthly";
+  /** First period and pay date; later payrolls open by themselves from the frequency (engine/payCalendar). */
+  payCalendar?: import("./payCalendar").PayCalendar;
   mapping: ColumnMapping;
   paymentRefs: PaymentRefTable;
   holidayRule: HolidayRule;
