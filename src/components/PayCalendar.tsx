@@ -12,8 +12,8 @@ const endFor = (freq: string, start: string) => {
   return d.toISOString().slice(0, 10);
 };
 const nice = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-/** Same rule as the server (defaultDeadlines): hours due 4 days before pay day. */
-const hoursDue = (payDate: string) => nice(addDays(payDate, -4));
+/** Same rule as the server (defaultDeadlines): hours due 48 hours before pay day, so by the end of the day three days before. */
+const hoursDue = (payDate: string) => `${nice(addDays(payDate, -3))}, end of day`;
 
 /**
  * The payroll's pay calendar: staff enter the first period and pay date once, and each payroll then opens by itself.
@@ -59,7 +59,7 @@ export function PayCalendar({ client, onSaved, intro }: { client: { id: string; 
           <div className="bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{edit ? "The first three payrolls it will open" : "Next payrolls"}</div>
           <table className="w-full text-sm"><tbody className="divide-y divide-slate-100">
             {next.map((p) => (
-              <tr key={p.n}><td className="px-3 py-2 font-semibold text-ink">{p.label}</td><td className="px-3 py-2">{nice(p.periodStart)} to {nice(p.periodEnd)}</td><td className="px-3 py-2">hours due {hoursDue(p.payDate)}</td></tr>
+              <tr key={p.n}><td className="px-3 py-2 font-semibold text-ink">{p.label}</td><td className="px-3 py-2">{nice(p.periodStart)} to {nice(p.periodEnd)}</td><td className="px-3 py-2">hours due by {hoursDue(p.payDate)}</td></tr>
             ))}
           </tbody></table>
         </div>

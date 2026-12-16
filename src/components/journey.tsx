@@ -5,7 +5,13 @@ import type { ReactNode } from "react";
 /** Dates in the words people use: "Friday 18 December", "Mon 15 Dec, 12:00". */
 export const dayLong = (s?: string | null) => (s ? new Date(s).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) : "–");
 export const dayShort = (s?: string | null) => (s ? new Date(s).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "–");
-export const dueShort = (s?: string | null) => (s ? `${dayShort(s)}, ${new Date(s).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "–");
+export const dueShort = (s?: string | null) => {
+  if (!s) return "–";
+  const d = new Date(s);
+  // A midnight deadline reads as the end of the day before ("Mon 21 Dec, end of day"), not "Tue 22 Dec, 00:00".
+  if (d.getHours() === 0 && d.getMinutes() === 0) return `${dayShort(new Date(d.getTime() - 60e3).toISOString())}, end of day`;
+  return `${dayShort(s)}, ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+};
 export const dm = (s?: string | null) => (s ? new Date(s).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "–");
 
 export function periodWord(freq?: string) {

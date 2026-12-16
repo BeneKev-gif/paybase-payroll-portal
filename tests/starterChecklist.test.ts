@@ -144,6 +144,7 @@ describe("starters from a spreadsheet", async () => {
 describe("48-hour cut-off", async () => {
   const { cutoffAt, missedRun } = await import("@/lib/engine/employeeInfo");
   it("is 48 hours before pay day", () => expect(cutoffAt("2026-12-18").toISOString()).toBe("2026-12-16T00:00:00.000Z"));
+  it("counts from UK midnight in summer time", () => expect(cutoffAt("2027-07-09").toISOString()).toBe("2027-07-06T23:00:00.000Z"));
   it("finds the payroll a change made now would miss", () => {
     const runs = [{ payDate: "2026-12-18", status: "processing" }, { payDate: "2027-01-01", status: "awaiting_data" }];
     expect(missedRun(runs, new Date("2026-12-15T23:00:00Z"))).toBeNull();

@@ -47,7 +47,14 @@ function listMissing(e: EmployeeLike, today: string): MissingInfo[] {
 /** Kevin's rule: the final cut-off for changes and new starters is 48 hours before pay day. Later ones go in the next payroll. */
 export const CUTOFF_HOURS = 48;
 export function cutoffAt(payDate: string): Date {
-  return new Date(Date.parse(`${payDate}T00:00:00Z`) - CUTOFF_HOURS * 3600e3);
+  return new Date(ukMidnight(payDate) - CUTOFF_HOURS * 3600e3);
+}
+
+/** Start of a day in UK time (GMT in winter, BST in summer), as epoch ms. */
+export function ukMidnight(isoDate: string): number {
+  const utc = Date.parse(`${isoDate}T00:00:00Z`);
+  const ukHour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", hourCycle: "h23" }).format(new Date(utc)));
+  return utc - ukHour * 3600e3; // in BST, UK midnight is 23:00 UTC the day before
 }
 
 /** The payroll a change made now would miss: the earliest unfinished run whose cut-off has passed. */
