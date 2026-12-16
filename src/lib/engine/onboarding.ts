@@ -88,7 +88,7 @@ export interface SetupFacts {
   proof: null | { uploaded: boolean; compared: boolean; differences: number; people: number };
 }
 
-export type StepKey = "custom-fee" | "custom-build" | "layout" | "sage-codes" | "rules" | "employees" | "proof" | "login" | "first-run";
+export type StepKey = "custom-fee" | "custom-build" | "layout" | "sage-codes" | "rules" | "employees" | "proof" | "login";
 
 export interface SetupStep {
   key: StepKey;
@@ -104,9 +104,9 @@ export interface SetupStep {
 }
 
 const LANE_STEPS: Record<Lane, StepKey[]> = {
-  template: ["sage-codes", "rules", "employees", "proof", "login", "first-run"],
-  mapped: ["layout", "sage-codes", "rules", "employees", "proof", "login", "first-run"],
-  custom: ["custom-fee", "custom-build", "layout", "sage-codes", "rules", "employees", "proof", "login", "first-run"],
+  template: ["sage-codes", "rules", "employees", "proof", "login"],
+  mapped: ["layout", "sage-codes", "rules", "employees", "proof", "login"],
+  custom: ["custom-fee", "custom-build", "layout", "sage-codes", "rules", "employees", "proof", "login"],
 };
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
@@ -189,10 +189,6 @@ export function setupSteps(config: ClientConfig, facts: SetupFacts): SetupStep[]
           ? "They download the template, with their people already filled in, from their payroll page."
           : "They send their file through the portal from now on.",
         facts.clientLogins > 0, facts.clientLogins > 0 ? `${facts.clientLogins} login${facts.clientLogins === 1 ? "" : "s"} set up` : ob.contactEmail ? `Not yet. Contact: ${ob.contactName ? `${ob.contactName}, ` : ""}${ob.contactEmail}` : "Not yet"));
-        break;
-      case "first-run":
-        out.push(auto(k, "Open the first real payroll", "Sets the period, pay date and the 48-hour cut-off the client sees.",
-          facts.payRuns > 0, facts.payRuns > 0 ? "First payroll opened" : "Not opened yet"));
         break;
     }
   }

@@ -85,7 +85,6 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
         </div>);
       case "proof": return <Proof client={client} s={s} step={st} act={act} onExplain={() => setExplain(true)} reload={load} />;
       case "login": return <Invite ob={ob} logins={s.logins} act={act} onMade={setMade} />;
-      case "first-run": return <FirstRun clientId={client.id} frequency={client.config.payFrequency} onDone={refresh} />;
     }
   };
 
@@ -146,24 +145,6 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
       {made && <LoginMade made={made} lane={ob.lane} onClose={() => setMade(null)} />}
       {skip && <ReasonModal title={`Skip: ${skip.title.toLowerCase()}`} help={skip.key === "proof" ? "Only skip the proof run when there's no past payroll to compare with, for example a brand-new business. Say why. This goes in the audit trail." : "Say why this step isn't needed for this client. This goes in the audit trail."} cta="Skip step" onClose={() => setSkip(null)} onSubmit={async (note) => { await act({ action: "skip", step: skip.key, note }); }} />}
       {explain && <ReasonModal title="Explain the differences" help="Say why the portal and Sage differ for this past payroll, and why the setup is still right (for example: Sage added pension opt-out refunds the client's file doesn't show). This goes in the audit trail." cta="Accept the proof run" onClose={() => setExplain(false)} onSubmit={async (note) => { await act({ action: "tick", step: "proof", note }); }} />}
-    </div>
-  );
-}
-
-function FirstRun({ clientId, frequency, onDone }: { clientId: string; frequency: string; onDone: () => void }) {
-  const [f, setF] = useState({ label: "", periodStart: "", periodEnd: "", payDate: "" });
-  const [err, setErr] = useState("");
-  return (
-    <div className="space-y-3 text-sm text-slate-600">
-      <p>The client sees it, and its deadline 48 hours before pay day, as soon as you open it.</p>
-      <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
-        <div className="sm:col-span-2"><label className="label">Name</label><input className="input" placeholder={frequency === "monthly" ? "e.g. January 2027" : "e.g. Week 40 (4 to 10 Jan)"} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></div>
-        <div><label className="label">Period start</label><input type="date" className="input" value={f.periodStart} onChange={(e) => setF({ ...f, periodStart: e.target.value })} /></div>
-        <div><label className="label">Period end</label><input type="date" className="input" value={f.periodEnd} onChange={(e) => setF({ ...f, periodEnd: e.target.value })} /></div>
-        <div><label className="label">Pay date</label><input type="date" className="input" value={f.payDate} onChange={(e) => setF({ ...f, payDate: e.target.value })} /></div>
-      </div>
-      {err && <p className="text-rose-600">{err}</p>}
-      <button className="btn-primary" disabled={!f.label || !f.periodStart || !f.periodEnd || !f.payDate} onClick={async () => { setErr(""); try { await api(`/clients/${clientId}/runs`, { json: f }); onDone(); } catch (e) { setErr((e as Error).message); } }}>Open the first payroll</button>
     </div>
   );
 }
