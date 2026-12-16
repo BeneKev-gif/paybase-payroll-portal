@@ -12,7 +12,9 @@ export type MappingPart = "layout" | "codes" | "rules";
  * Matching a client's file, their Sage codes and their rules. The full screen shows all three; the setup page shows
  * one part inside each step (`parts`), so staff never leave the step they're on.
  */
-export function MappingEditor({ client, onSaved, parts = ["layout", "codes", "rules"], saveLabel }: { client: { id: string; config: ClientConfig }; onSaved: () => void; parts?: MappingPart[]; saveLabel?: string }) {
+export function MappingEditor({ client, onSaved, parts = ["layout", "codes", "rules"], saveLabel, tickLabel, onTick }: { client: { id: string; config: ClientConfig }; onSaved: () => void; parts?: MappingPart[]; saveLabel?: string;
+  /** Setup page: a confirm button that saves first, so a tick never loses unsaved edits. */
+  tickLabel?: string; onTick?: () => Promise<unknown> }) {
   const show = (p: MappingPart) => parts.includes(p);
   const [cfg, setCfg] = useState<ClientConfig>(structuredClone(client.config));
   const [wb, setWb] = useState<ParsedWorkbook | null>(null);
@@ -57,6 +59,16 @@ export function MappingEditor({ client, onSaved, parts = ["layout", "codes", "ru
   const notUsed = sheet ? headers.filter((h) => !mappedNames.has(normHeader(h))) : null;
   const template = !!cfg.mapping.siteFromColumn && cfg.onboarding?.lane === "template";
   const unmappedSites = preview ? [...new Set(preview.lines.map((l) => l.site))].filter((s) => !sites.includes(s)) : [];
+
+  const save = async () => {
+    await api(`/clients/${client.id}/config`, { method: "PUT", json: {
+      ...cfg,
+      // Every site or pay type seen in the sample gets a row for its Sage codes, even before the codes are known.
+      paymentRefs: { ...Object.fromEntries([...(cfg.mapping.columns.payType ? [] : [cfg.mapping.defaultSite, ...cfg.mapping.siteRules.map((r) => r.site)]), ...unmappedSites].filter(Boolean).map((x) => [x, {}])), ...cfg.paymentRefs },
+      ...(notUsed ? { mapping: { ...cfg.mapping, ignoredColumns: notUsed } } : {}),
+    } });
+    setSaved(true); onSaved(); setTimeout(() => setSaved(false), 2500);
+  };
 
   return (
     <div className={show("layout") ? "grid gap-6 lg:grid-cols-5" : ""}>
@@ -201,12 +213,8 @@ export function MappingEditor({ client, onSaved, parts = ["layout", "codes", "ru
 
         </>}
         <div className="flex items-center gap-3">
-          <button className="btn-primary" onClick={async () => { await api(`/clients/${client.id}/config`, { method: "PUT", json: {
-            ...cfg,
-            // Every site or pay type seen in the sample gets a row for its Sage codes, even before the codes are known.
-            paymentRefs: { ...Object.fromEntries([...(cfg.mapping.columns.payType ? [] : [cfg.mapping.defaultSite, ...cfg.mapping.siteRules.map((r) => r.site)]), ...unmappedSites].filter(Boolean).map((x) => [x, {}])), ...cfg.paymentRefs },
-            ...(notUsed ? { mapping: { ...cfg.mapping, ignoredColumns: notUsed } } : {}),
-          } }); setSaved(true); onSaved(); setTimeout(() => setSaved(false), 2500); }}>{saveLabel ?? "Save mapping and rules"}</button>
+          <button className={onTick ? "btn-ghost" : "btn-primary"} onClick={() => save()}>{saveLabel ?? "Save mapping and rules"}</button>
+          {onTick && <button className="btn-go" onClick={async () => { await save(); await onTick(); }}>{tickLabel}</button>}
           {saved && <span className="text-sm text-emerald-600">Saved. Every change is recorded in the audit trail.</span>}
         </div>
       </div>
