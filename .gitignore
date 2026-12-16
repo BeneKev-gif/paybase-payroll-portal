@@ -9,6 +9,8 @@ samples/
 *.xlsx
 *.csv
 !tests/fixtures/*.csv
+# Route folders named after the file they serve (api/runs/[id]/sage.csv) are code, not data
+!src/app/api/**/*.csv/
 scripts/_local*
 .next
 .open-next
