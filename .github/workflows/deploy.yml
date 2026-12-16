@@ -1,7 +1,7 @@
 # Deploys the portal (Next.js, built for Cloudflare Workers by OpenNext) automatically on every push to main,
 # and on "Run workflow" in GitHub (Actions tab).
-# Pushes to the Next.js migration branch go to a separate preview Worker with its own EU database and file bucket,
-# so the live test site is never touched by them. Remove that branch from the list below once it is merged.
+# A push from any other branch listed below goes to a separate preview Worker with its own EU database and file bucket,
+# so the live test site is never touched by it.
 # Until the secrets below exist it does nothing (and does not fail).
 # Needs these repository secrets (Settings > Secrets and variables > Actions):
 #   CLOUDFLARE_API_TOKEN   token from the "Edit Cloudflare Workers" template plus Account > D1 > Edit
@@ -12,7 +12,7 @@ name: Deploy to Cloudflare
 
 on:
   push:
-    branches: [main, claude/project-thread-sukd9i]
+    branches: [main]
   workflow_dispatch:
     inputs:
       seed_demo_data:

@@ -84,7 +84,7 @@ D1 limits worth knowing: 100 values per statement and 50 statements per request 
 ## Deploying from GitHub (no command line)
 
 `.github/workflows/deploy.yml` deploys automatically on every push to main (and on **Actions > Deploy to Cloudflare > Run workflow**). Without the secrets it skips quietly.
-Pushes to the Next.js migration branch deploy to a separate preview Worker (`paybase-portal-nextjs`, with its own `paybase-db-nextjs` and `paybase-files-nextjs`).
+To try a branch without touching the test site, add it to `on.push.branches`: it deploys to a separate preview Worker (`paybase-portal-nextjs`, with its own `paybase-db-nextjs` and `paybase-files-nextjs`).
 Test site: https://paybase-payroll-portal.kevin-ross-8db.workers.dev (made-up Demo Bistro data only).
 It needs three repository secrets: `CLOUDFLARE_API_TOKEN` (Edit Cloudflare Workers template plus Account > D1 > Edit),
 `CLOUDFLARE_ACCOUNT_ID` and `DEMO_PASSWORD`. On first run it creates the EU R2 bucket and
