@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { adjustmentActions, applyMapping, buildSageLines, readAdjustmentWorkbook, runChecks, sageTotal, totals, parseSageEmployeeDetails } from "../src/engine";
-import type { ClientConfig, Employee } from "../src/engine";
+import { adjustmentActions, applyMapping, buildSageLines, readAdjustmentWorkbook, runChecks, sageTotal, totals, parseSageEmployeeDetails } from "@/lib/engine";
+import type { ClientConfig, Employee } from "@/lib/engine";
 
 // Synthetic data only, laid out like a monthly adjustment workbook.
 const workbook = [

@@ -1,16 +1,13 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "paybase-payroll-portal",
-  "main": "worker/index.ts",
+  "main": ".open-next/worker.js",
   // The bureau's Cloudflare account (not secret: it appears in every dashboard address).
   "account_id": "8db237770509dee307250505c3cb1e59",
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["nodejs_compat"],
-  "assets": {
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"],
-    "binding": "ASSETS"
-  },
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Built by OpenNext from the Next.js app: npm run deploy (or npm run preview to try it locally in workerd).
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   // Cloudflare D1 (SQLite), created in the EU jurisdiction: npx wrangler d1 create paybase-db --jurisdiction eu
   // The deploy workflow fills in database_id. Locally, wrangler keeps a dev copy under .wrangler/.
   "d1_databases": [

@@ -10,8 +10,8 @@
  * scratch) until RESTORE_DEMO_PEOPLE=1. Files in storage are deleted by the workflow before this runs.
  */
 import { webcrypto } from "node:crypto";
-import { hashPassword } from "../worker/auth";
-import { BEAST_PRESET } from "../src/engine";
+import { hashPassword } from "@/server/password";
+import { BEAST_PRESET } from "@/lib/engine";
 
 if (!globalThis.crypto) (globalThis as unknown as { crypto: Crypto }).crypto = webcrypto as unknown as Crypto;
 

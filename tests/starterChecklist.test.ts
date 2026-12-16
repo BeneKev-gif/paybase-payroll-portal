@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readStarterChecklist, ukDateToIso, type PdfField, type PdfText } from "../src/engine/starterChecklist";
+import { readStarterChecklist, ukDateToIso, type PdfField, type PdfText } from "@/lib/engine/starterChecklist";
 
 // Made-up people only. Two layouts: one with named text boxes (agency copy) and one with generic names (another client's form).
 const T = (page: number, x: number, y: number, str: string): PdfText => ({ page, x, y, str, width: str.length * 5 });
@@ -85,7 +85,7 @@ describe("starter checklist PDF (made-up fixture, a different layout again)", ()
   it("reads the fillable PDF end to end", async () => {
     const fs = await import("node:fs");
     const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const { extractFormAndText } = await import("../src/client/components/starterPdf");
+    const { extractFormAndText } = await import("@/components/starterPdf");
     const data = new Uint8Array(fs.readFileSync(new URL("./fixtures/demo-starter-checklist.pdf", import.meta.url)));
     const doc = await getDocument({ data, verbosity: 0 }).promise;
     const { fields, text } = await extractFormAndText(doc as any);
@@ -99,7 +99,7 @@ describe("starter checklist PDF (made-up fixture, a different layout again)", ()
 });
 
 describe("missing employee info", async () => {
-  const { missingEmployeeInfo, taxYearStart } = await import("../src/engine/employeeInfo");
+  const { missingEmployeeInfo, taxYearStart } = await import("@/lib/engine/employeeInfo");
   it("knows the tax year", () => {
     expect(taxYearStart("2026-12-10")).toBe("2026-04-06");
     expect(taxYearStart("2027-04-05")).toBe("2026-04-06");
@@ -118,7 +118,7 @@ describe("missing employee info", async () => {
 });
 
 describe("starters from a spreadsheet", async () => {
-  const { matchStarterColumns, rowToStarter, savedColumns } = await import("../src/engine/starterSheet");
+  const { matchStarterColumns, rowToStarter, savedColumns } = await import("@/lib/engine/starterSheet");
   const headers = ["Emp No", "First Name", "Surname", "DOB", "NI Number", "Start Date", "Gender", "Address", "Town", "Postcode", "Starter Statement", "Student Loan", "Sort Code", "Account Number"];
   it("matches columns by heading and reads a row", () => {
     const m = matchStarterColumns(headers);
@@ -142,7 +142,7 @@ describe("starters from a spreadsheet", async () => {
 });
 
 describe("48-hour cut-off", async () => {
-  const { cutoffAt, missedRun } = await import("../src/engine/employeeInfo");
+  const { cutoffAt, missedRun } = await import("@/lib/engine/employeeInfo");
   it("is 48 hours before pay day", () => expect(cutoffAt("2026-12-18").toISOString()).toBe("2026-12-16T00:00:00.000Z"));
   it("finds the payroll a change made now would miss", () => {
     const runs = [{ payDate: "2026-12-18", status: "processing" }, { payDate: "2027-01-01", status: "awaiting_data" }];
@@ -153,7 +153,7 @@ describe("48-hour cut-off", async () => {
 });
 
 describe("Sage Payment Summary Part 1 with 'Works Number' (weekly client layout)", async () => {
-  const { parsePaymentSummaryPart1 } = await import("../src/engine/sageReports");
+  const { parsePaymentSummaryPart1 } = await import("@/lib/engine/sageReports");
   it("reads it the same as E'ee Ref", () => {
     const sheet = [[null, "Works\nNumber", "Employee\nName", "Total\nGross\n", "Taxable\nGross", "Student\nLoan", "PAYE", "Employee\nNIC", "Employee\nPension*", "SSP", "Net\nPay"],
       [null, "17", "Made Up", 939.49, 939.49, 32, 187.8, 55.8, 32.78, 0, 631.11]];
