@@ -6,7 +6,14 @@ import { readWorkbook, type ParsedWorkbook } from "./sheet";
 import { layoutFit } from "@/lib/engine/onboarding";
 import { INPUT_FIELDS, PAY_ELEMENTS, isHolidayPayType, applyMapping, buildSageLines, guessHeaderRow, suggestColumns, normHeader, sageTotal, type ClientConfig, type InputField, type PayElement } from "@/lib/engine";
 
-export function MappingEditor({ client, onSaved }: { client: { id: string; config: ClientConfig }; onSaved: () => void }) {
+export type MappingPart = "layout" | "codes" | "rules";
+
+/**
+ * Matching a client's file, their Sage codes and their rules. The full screen shows all three; the setup page shows
+ * one part inside each step (`parts`), so staff never leave the step they're on.
+ */
+export function MappingEditor({ client, onSaved, parts = ["layout", "codes", "rules"], saveLabel }: { client: { id: string; config: ClientConfig }; onSaved: () => void; parts?: MappingPart[]; saveLabel?: string }) {
+  const show = (p: MappingPart) => parts.includes(p);
   const [cfg, setCfg] = useState<ClientConfig>(structuredClone(client.config));
   const [wb, setWb] = useState<ParsedWorkbook | null>(null);
   const [saved, setSaved] = useState(false);
@@ -52,11 +59,12 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
   const unmappedSites = preview ? [...new Set(preview.lines.map((l) => l.site))].filter((s) => !sites.includes(s)) : [];
 
   return (
-    <div className="grid gap-6 lg:grid-cols-5">
-      <div className="space-y-6 lg:col-span-3">
+    <div className={show("layout") ? "grid gap-6 lg:grid-cols-5" : ""}>
+      <div className={show("layout") ? "space-y-6 lg:col-span-3" : "space-y-4"}>
+        {show("layout") && <>
         {template && <div className="card border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">This client uses our standard template, so its columns are fixed and steps 1 to 3 need nothing. Only the Sage codes (step 4) and rules (step 5) are set per client.</div>}
         <div className="card p-6">
-          <h3 className="font-semibold">1. Load a sample of this client's report</h3>
+          <h3 className="font-semibold">{parts.length === 3 && "1. "}Load a sample of this client's report</h3>
           <p className="mb-3 text-sm text-slate-500">The file stays in your browser. It is only used to read the column headings and preview the result.</p>
           <input type="file" accept=".xlsx,.csv" className="text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const w = await readWorkbook(f); setWb(w); const r = guessHeaderRow(w.sheets[0].data); const sug = suggestColumns(w.sheets[0].data[r].map((c) => String(c ?? ""))); setCfg((c) => ({ ...c, mapping: { ...c.mapping, columns: Object.keys(c.mapping.columns).length ? c.mapping.columns : sug } })); } }} />
         </div>
@@ -69,7 +77,7 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
         )}
         {usedLookalike && <p className="text-sm text-slate-600">Using a copy of {layouts.find((c) => c.id === usedLookalike)?.name}'s layout. Check the matching below, then save. Sage codes are not copied.</p>}
         <div className="card p-6">
-          <h3 className="mb-3 font-semibold">2. Match their columns to ours</h3>
+          <h3 className="mb-3 font-semibold">{parts.length === 3 && "2. "}Match their columns to ours</h3>
           <div className="grid gap-3 md:grid-cols-2">
             {INPUT_FIELDS.map((f) => {
               const v = cfg.mapping.columns[f.key] ?? "";
@@ -97,7 +105,7 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
         </div>
 
         <div className="card p-6">
-          <h3 className="font-semibold">3. Sites and roles</h3>
+          <h3 className="font-semibold">{parts.length === 3 && "3. "}Sites and roles</h3>
           {cfg.mapping.columns.payType ? (
             <p className="mb-3 text-sm text-slate-500">This client has a pay type column ("{cfg.mapping.columns.payType}"), so each pay type gets its own row in step 4 and the rules below are not used. Pay types that mention holiday are paid as holiday hours: put their Sage code in the Holiday hours column. Pay types can share a code; they become one Sage line.</p>
           ) : (
@@ -118,8 +126,10 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
           </div>
         </div>
 
+        </>}
+        {show("codes") && <>
         <div className="card overflow-x-auto p-6">
-          <h3 className="mb-3 font-semibold">4. Sage payment references</h3>
+          <h3 className="mb-3 font-semibold">{parts.length === 3 && "4. "}Sage payment references</h3>
           <table className="w-full text-sm">
             <thead><tr><th className="th">{payTypes ? "Pay type" : "Site"}</th>{payTypes && <th className="th">Holiday?</th>}{PAY_ELEMENTS.map((e) => <th key={e.key} className="th">{e.label}</th>)}<th></th></tr></thead>
             <tbody>
@@ -136,7 +146,7 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
         </div>
 
         <div className="card p-6">
-          <h3 className="font-semibold">4b. Adjustment sheet codes</h3>
+          <h3 className="font-semibold">{parts.length === 3 && "4b. "}Adjustment sheet codes</h3>
           <p className="mb-3 text-sm text-slate-500">For clients who send a separate sheet of salaries, expenses, deductions, leavers and changes. Each column heading on their sheet needs its Sage code. Sage numbers payments and deductions separately. Anything without a code is flagged on the payroll, so you can add it then.</p>
           <div className="grid gap-6 md:grid-cols-2">
             {(["paymentCodes", "deductionCodes"] as const).map((kind) => (
@@ -162,8 +172,10 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
             </select></div>
         </div>
 
+        </>}
+        {show("rules") && <>
         <div className="card grid gap-4 p-6 md:grid-cols-2">
-          <h3 className="font-semibold md:col-span-2">5. Rules</h3>
+          <h3 className="font-semibold md:col-span-2">{parts.length === 3 && "5. "}Rules</h3>
           <div><label className="label">Pay frequency</label>
             <select className="input" value={cfg.payFrequency} onChange={(e) => setCfg({ ...cfg, payFrequency: e.target.value as ClientConfig["payFrequency"] })}>{["weekly", "fortnightly", "four-weekly", "monthly"].map((f) => <option key={f}>{f}</option>)}</select></div>
           <div><label className="label">Flag employees working more than (hours per period)</label><input className="input" value={cfg.maxHoursPerPeriod} onChange={(e) => setCfg({ ...cfg, maxHoursPerPeriod: Number(e.target.value) || 0 })} /></div>
@@ -187,13 +199,19 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
           <label className="flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" checked={!!cfg.sageRateWithPoundSign} onChange={(e) => setCfg({ ...cfg, sageRateWithPoundSign: e.target.checked })} />Put a £ sign in the Sage Rate column (only if your Sage import needs it)</label>
         </div>
 
+        </>}
         <div className="flex items-center gap-3">
-          <button className="btn-primary" onClick={async () => { await api(`/clients/${client.id}/config`, { method: "PUT", json: notUsed ? { ...cfg, mapping: { ...cfg.mapping, ignoredColumns: notUsed } } : cfg }); setSaved(true); onSaved(); setTimeout(() => setSaved(false), 2500); }}>Save mapping and rules</button>
+          <button className="btn-primary" onClick={async () => { await api(`/clients/${client.id}/config`, { method: "PUT", json: {
+            ...cfg,
+            // Every site or pay type seen in the sample gets a row for its Sage codes, even before the codes are known.
+            paymentRefs: { ...Object.fromEntries([...(cfg.mapping.columns.payType ? [] : [cfg.mapping.defaultSite, ...cfg.mapping.siteRules.map((r) => r.site)]), ...unmappedSites].filter(Boolean).map((x) => [x, {}])), ...cfg.paymentRefs },
+            ...(notUsed ? { mapping: { ...cfg.mapping, ignoredColumns: notUsed } } : {}),
+          } }); setSaved(true); onSaved(); setTimeout(() => setSaved(false), 2500); }}>{saveLabel ?? "Save mapping and rules"}</button>
           {saved && <span className="text-sm text-emerald-600">Saved. Every change is recorded in the audit trail.</span>}
         </div>
       </div>
 
-      <div className="lg:col-span-2">
+      {show("layout") && <div className="lg:col-span-2">
         <div className="card sticky top-24 p-6">
           <h3 className="font-semibold">Preview</h3>
           {!preview ? <p className="mt-2 text-sm text-slate-500">Load a sample report to preview the mapped data and the Sage import.</p> : (
@@ -212,7 +230,7 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
             </div>
           )}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

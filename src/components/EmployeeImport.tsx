@@ -29,7 +29,7 @@ const isoDate = (v: Cell): string | null => {
 };
 
 /** Imports the onboarding template (or any employee list). Two-row headings like the MIT template are combined. */
-export function EmployeeImport({ clientId, onDone, onCancel }: { clientId: string; onDone: () => void; onCancel: () => void }) {
+export function EmployeeImport({ clientId, onDone, onCancel }: { clientId: string; onDone: () => void; onCancel?: () => void }) {
   const [wb, setWb] = useState<ParsedWorkbook | null>(null);
   const [sheetIdx, setSheetIdx] = useState(0);
   const [map, setMap] = useState<Record<string, number>>({});
@@ -65,7 +65,7 @@ export function EmployeeImport({ clientId, onDone, onCancel }: { clientId: strin
 
   return (
     <div className="card space-y-4 p-6">
-      <div className="flex items-center justify-between"><h3 className="font-semibold">Import employees</h3><button className="text-slate-400" onClick={onCancel}>✕</button></div>
+      <div className="flex items-center justify-between"><h3 className="font-semibold">Import employees</h3>{onCancel && <button className="text-slate-400" onClick={onCancel}>✕</button>}</div>
       <p className="text-sm text-slate-600">Upload the client's onboarding template, or Sage's <em>Employee Details - Personal</em> report to bring in dates of birth, NI numbers and start dates.</p>
       <input type="file" accept=".xlsx,.csv" className="text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const w = await readWorkbook(f);
         try { const recs = parseSageEmployeeDetails(w.sheets[0].data); if (recs.length) { setSage(recs); setWb(null); return; } } catch { /* not the Sage report */ }

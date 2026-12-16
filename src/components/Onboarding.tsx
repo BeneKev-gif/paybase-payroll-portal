@@ -8,7 +8,9 @@ import { Dropzone, Tick } from "@/components/journey";
 import { ReconciliationTable } from "@/components/runParts";
 import { readWorkbook } from "@/components/sheet";
 import { downloadTemplate } from "@/components/template";
-import { LANES, PAY_ELEMENTS, applyMapping, readAdjustmentWorkbook, type ClientConfig, type Lane, type SetupStep } from "@/lib/engine";
+import { MappingEditor } from "@/components/MappingEditor";
+import { EmployeeImport } from "@/components/EmployeeImport";
+import { LANES, applyMapping, readAdjustmentWorkbook, type ClientConfig, type Lane, type SetupStep } from "@/lib/engine";
 import { ReportFormatError, mergePaymentSummaryPart2, parsePaymentSummaryPart1 } from "@/lib/engine/sageReports";
 
 interface Setup {
@@ -46,6 +48,7 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
   const done = s.steps.filter((x) => x.state === "done" || x.state === "skipped").length;
   const current = s.steps.find((x) => x.state === "todo")?.key ?? null;
   const shown = open ?? current;
+  const refresh = () => { load(); onChanged(); };
   const base = `/clients/${client.id}`;
 
   if (ob.liveAt) return <Live client={client} ob={ob} steps={s.steps} />;
@@ -60,30 +63,31 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
           {st.state === "todo" && <button className="btn-primary" onClick={() => act({ action: "tick", step: st.key, note: "New code is live" })}>The new code is live</button>}
         </div>);
       case "layout": return (
-        <div className="space-y-3 text-sm text-slate-600">
-          <p>Load one of {client.name}'s real payroll files, match each column to ours, and leave the rest marked as not used. After that, if a new column with figures in it ever turns up, the payroll stops for someone to look at it instead of leaving that pay out.</p>
-          <Link className="btn-primary inline-flex" href={`${base}/mapping`}>{client.config.mapping.columns.employeeRef ? "Check or change the matching" : "Match their file"}</Link>
+        <div className="space-y-4 text-sm text-slate-600">
           <CopyLayout clientId={client.id} onCopy={(id) => act({ action: "copy-layout", fromClientId: id })} />
+          <p>Or load one of {client.name}'s real payroll files below and say which column is which. Columns you leave unmatched are saved as not used. After that, if a new column with figures in it ever turns up, the payroll stops for someone to look at it instead of leaving that pay out.</p>
+          <MappingEditor key={`${client.config.onboarding?.layoutFrom ?? ""}`} client={client} parts={["layout"]} saveLabel="Save the matching" onSaved={refresh} />
           <p className="text-xs">Can't make it fit? It belongs in the custom lane: change the lane at the top.</p>
         </div>);
-      case "sage-codes": return <Codes config={client.config} lane={ob.lane} onTick={() => act({ action: "tick", step: st.key })} done={st.state === "done"} base={base} />;
+      case "sage-codes": return (
+        <div className="space-y-4 text-sm">
+          {ob.lane === "template" && <p className="text-slate-600">Template clients start with our standard numbers. Pay that has no number yet (overtime, bonus, SSP, holiday pay as an amount) stops the payroll if it turns up, so add any this client uses.</p>}
+          <MappingEditor client={client} parts={["codes"]} saveLabel="Save codes" onSaved={refresh} />
+          {st.state !== "done" && <button className="btn-go" onClick={() => act({ action: "tick", step: st.key })}>These match the client's Sage company</button>}
+        </div>);
       case "rules": return (
-        <div className="space-y-3 text-sm text-slate-600">
-          <p>{st.status}. Change these under <Link className="font-semibold text-brand-700" href={`${base}/mapping`}>Report mapping and rules</Link>, step 5.</p>
-          {st.state === "todo" && <button className="btn-primary" onClick={() => act({ action: "tick", step: st.key })}>These are right</button>}
+        <div className="space-y-4 text-sm">
+          <MappingEditor client={client} parts={["rules"]} saveLabel="Save rules" onSaved={refresh} />
+          {st.state !== "done" && <button className="btn-go" onClick={() => act({ action: "tick", step: st.key })}>These are right</button>}
         </div>);
       case "employees": return (
         <div className="space-y-3 text-sm text-slate-600">
-          <p>Load everyone once, from a Sage employee export or the client's own list, on the People page. After that, each payroll only brings in genuine new starters.</p>
-          <Link className="btn-primary inline-flex" href={`${base}/employees`}>Go to People</Link>
+          <p>Load everyone once, from Sage's Employee Details report or the client's own list. After that, each payroll only brings in genuine new starters.</p>
+          <EmployeeImport clientId={client.id} onDone={refresh} />
         </div>);
       case "proof": return <Proof client={client} s={s} step={st} act={act} onExplain={() => setExplain(true)} reload={load} />;
       case "login": return <Invite ob={ob} logins={s.logins} act={act} onMade={setMade} />;
-      case "first-run": return (
-        <div className="space-y-3 text-sm text-slate-600">
-          <p>Open the first payroll the client will send through the portal. They see the deadline straight away, 48 hours before pay day.</p>
-          <Link className="btn-primary inline-flex" href={`${base}/runs`}>Open the first payroll</Link>
-        </div>);
+      case "first-run": return <FirstRun clientId={client.id} frequency={client.config.payFrequency} onDone={refresh} />;
     }
   };
 
@@ -144,6 +148,24 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
       {made && <LoginMade made={made} lane={ob.lane} onClose={() => setMade(null)} />}
       {skip && <ReasonModal title={`Skip: ${skip.title.toLowerCase()}`} help={skip.key === "proof" ? "Only skip the proof run when there's no past payroll to compare with, for example a brand-new business. Say why. This goes in the audit trail." : "Say why this step isn't needed for this client. This goes in the audit trail."} cta="Skip step" onClose={() => setSkip(null)} onSubmit={async (note) => { await act({ action: "skip", step: skip.key, note }); }} />}
       {explain && <ReasonModal title="Explain the differences" help="Say why the portal and Sage differ for this past payroll, and why the setup is still right (for example: Sage added pension opt-out refunds the client's file doesn't show). This goes in the audit trail." cta="Accept the proof run" onClose={() => setExplain(false)} onSubmit={async (note) => { await act({ action: "tick", step: "proof", note }); }} />}
+    </div>
+  );
+}
+
+function FirstRun({ clientId, frequency, onDone }: { clientId: string; frequency: string; onDone: () => void }) {
+  const [f, setF] = useState({ label: "", periodStart: "", periodEnd: "", payDate: "" });
+  const [err, setErr] = useState("");
+  return (
+    <div className="space-y-3 text-sm text-slate-600">
+      <p>The client sees it, and its deadline 48 hours before pay day, as soon as you open it.</p>
+      <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
+        <div className="sm:col-span-2"><label className="label">Name</label><input className="input" placeholder={frequency === "monthly" ? "e.g. January 2027" : "e.g. Week 40 (4 to 10 Jan)"} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></div>
+        <div><label className="label">Period start</label><input type="date" className="input" value={f.periodStart} onChange={(e) => setF({ ...f, periodStart: e.target.value })} /></div>
+        <div><label className="label">Period end</label><input type="date" className="input" value={f.periodEnd} onChange={(e) => setF({ ...f, periodEnd: e.target.value })} /></div>
+        <div><label className="label">Pay date</label><input type="date" className="input" value={f.payDate} onChange={(e) => setF({ ...f, payDate: e.target.value })} /></div>
+      </div>
+      {err && <p className="text-rose-600">{err}</p>}
+      <button className="btn-primary" disabled={!f.label || !f.periodStart || !f.periodEnd || !f.payDate} onClick={async () => { setErr(""); try { await api(`/clients/${clientId}/runs`, { json: f }); onDone(); } catch (e) { setErr((e as Error).message); } }}>Open the first payroll</button>
     </div>
   );
 }
@@ -222,26 +244,6 @@ function CustomFee({ ob, act }: { ob: Setup["onboarding"]; act: (b: Record<strin
         <button className="btn-ghost" onClick={async () => { await act({ action: "custom", description: desc, fee: fee ? Number(fee) : undefined }); setSaved(true); setTimeout(() => setSaved(false), 2000); }}>Save</button>
         {!ticked && <button className="btn-primary" disabled={!fee || !desc.trim()} onClick={async () => { await act({ action: "custom", description: desc, fee: Number(fee) }); await act({ action: "tick", step: "custom-fee", note: `£${Number(fee).toLocaleString("en-GB")} agreed` }); }}>Client has agreed the fee</button>}
         {saved && <span className="text-sm text-emerald-700">Saved</span>}
-      </div>
-    </div>
-  );
-}
-
-function Codes({ config, lane, onTick, done, base }: { config: ClientConfig; lane: Lane; onTick: () => void; done: boolean; base: string }) {
-  const rows = Object.entries(config.paymentRefs).flatMap(([site, r]) => PAY_ELEMENTS.filter((e) => r[e.key]).map((e) => ({ site, label: e.label, code: r[e.key]! })));
-  const sites = new Set(rows.map((r) => r.site)).size;
-  const adj = Object.entries(config.adjustments?.paymentCodes ?? {}).length + Object.entries(config.adjustments?.deductionCodes ?? {}).length;
-  return (
-    <div className="space-y-3 text-sm">
-      {rows.length ? (
-        <table className="w-full max-w-md text-sm"><thead><tr>{sites > 1 && <th className="th">Site or pay type</th>}<th className="th">Pay</th><th className="th">Sage code</th></tr></thead>
-          <tbody>{rows.map((r, k) => <tr key={k} className="border-t border-slate-100">{sites > 1 && <td className="px-4 py-1.5">{r.site}</td>}<td className="px-4 py-1.5">{r.label}</td><td className="px-4 py-1.5 font-semibold tabular-nums">{r.code}</td></tr>)}</tbody></table>
-      ) : <p className="text-slate-500">No codes yet.</p>}
-      {adj > 0 && <p className="text-slate-500">Plus {adj} adjustment sheet code{adj === 1 ? "" : "s"}.</p>}
-      {lane === "template" && <p className="text-slate-600">Pay that isn't listed (overtime, bonus, SSP, holiday pay as an amount) has no code yet. If the client uses it, add its code, or the payroll stops when it turns up.</p>}
-      <div className="flex flex-wrap gap-3">
-        {!done && <button className="btn-primary" onClick={onTick}>These match the client's Sage company</button>}
-        <Link className="btn-ghost" href={`${base}/mapping`}>Change codes</Link>
       </div>
     </div>
   );
