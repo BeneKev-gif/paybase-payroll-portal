@@ -4,7 +4,7 @@ import { route, json, type Ctx } from "@/server/context";
 import { clients, employees, payRuns, users } from "@/server/db/schema";
 import { audit, loadClient } from "@/server/data";
 import { hashPassword } from "@/server/password";
-import { changeLane, readyToGoLive, setupSteps, type ClientConfig, type SetupFacts } from "@/lib/engine";
+import { changeLane, copyLayout, readyToGoLive, setupSteps, type ClientConfig, type SetupFacts } from "@/lib/engine";
 
 type Client = typeof clients.$inferSelect;
 
@@ -49,6 +49,7 @@ const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("proof-run"), periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), payDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
   z.object({ action: z.literal("invite"), name: z.string().trim().min(1).max(120), email: z.string().trim().toLowerCase().email() }),
   z.object({ action: z.literal("go-live") }),
+  z.object({ action: z.literal("copy-layout"), fromClientId: z.string() }),
 ]);
 
 /** Readable one-off password: no look-alike characters, about 60 bits. */
@@ -96,6 +97,13 @@ export const POST = route<{ id: string }>("staff", async (ctx) => {
       await ctx.db.insert(users).values({ email: a.email, name: a.name, role: "client", clientId: cl.id, passwordHash: await hashPassword(password) });
       await audit(ctx, "Client login created", { clientId: cl.id }, { email: a.email, name: a.name });
       return json({ ok: true, password });
+    }
+    case "copy-layout": {
+      if (a.fromClientId === cl.id) return json({ error: "Choose a different client." }, 400);
+      const [src] = await ctx.db.select().from(clients).where(eq(clients.id, a.fromClientId));
+      if (!src) return json({ error: "That client wasn't found." }, 404);
+      config = copyLayout(config, src.config);
+      break;
     }
     case "go-live": {
       const f = await facts(ctx, cl);

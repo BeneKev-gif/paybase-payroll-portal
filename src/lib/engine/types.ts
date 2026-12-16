@@ -119,6 +119,8 @@ export interface OnboardingState {
   ticks: Record<string, StepTick>;
   /** A past payroll put through the portal and compared with what Sage produced. Never shown to the client, never paid. */
   proofRunId?: string;
+  /** Name of the client whose file layout this one started from (a copy, not a link). */
+  layoutFrom?: string;
   /** Custom lane only: what needs building and the setup fee agreed. */
   custom?: { description?: string; fee?: number };
   liveAt?: string;

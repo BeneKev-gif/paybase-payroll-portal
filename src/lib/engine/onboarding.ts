@@ -150,7 +150,7 @@ export function setupSteps(config: ClientConfig, facts: SetupFacts): SetupStep[]
       case "layout": {
         const checked = !!m.columns.employeeRef && !!m.ignoredColumns;
         out.push(auto(k, "Match the client's file to our fields", "Done once. Load one of their real payroll files and say which column is which, and which columns we don't use.",
-          checked, checked ? `${Object.values(m.columns).filter(Boolean).length} columns matched, ${m.ignoredColumns!.length} set aside as not used` : m.columns.employeeRef ? "Matched, but not yet checked against one of their files" : "Not matched yet"));
+          checked, `${ob.layoutFrom ? `Copied from ${ob.layoutFrom}. ` : ""}${checked ? `${Object.values(m.columns).filter(Boolean).length} columns matched, ${m.ignoredColumns!.length} set aside as not used` : m.columns.employeeRef ? "Matched, but not yet checked against one of their files" : "Not matched yet"}`));
         if (lane === "custom" && out[out.length - 1].state === "todo" && !t("custom-build")) out[out.length - 1].state = "waiting";
         break;
       }
@@ -201,3 +201,34 @@ export function setupSteps(config: ClientConfig, facts: SetupFacts): SetupStep[]
 
 export const readyToGoLive = (steps: SetupStep[]) => steps.length > 0 && steps.every((s) => s.state === "done" || s.state === "skipped");
 export const isLive = (config: ClientConfig) => !config.onboarding || !!config.onboarding.liveAt;
+
+/**
+ * Starts a client from another client's file layout: a copy, not a link, so changing one later never breaks the other.
+ * Column matching, site rules and the "not used" list are copied. Sage code rows are copied with no numbers, because
+ * code numbers belong to each client's own Sage company and must be checked there.
+ */
+export function copyLayout(target: ClientConfig, source: ClientConfig): ClientConfig {
+  const blank = (o: Record<string, unknown>) => Object.fromEntries(Object.keys(o).map((k) => [k, {}]));
+  const zero = (o: Record<string, number> = {}) => Object.fromEntries(Object.keys(o).map((k) => [k, 0]));
+  return {
+    ...target,
+    mapping: structuredClone(source.mapping),
+    paymentRefs: Object.keys(source.paymentRefs).length ? blank(source.paymentRefs) as PaymentRefTable : target.paymentRefs,
+    ...(source.adjustments ? { adjustments: { paymentCodes: zero(source.adjustments.paymentCodes), deductionCodes: zero(source.adjustments.deductionCodes) } } : {}),
+    ...(source.sageEmployeeRef ? { sageEmployeeRef: source.sageEmployeeRef } : {}),
+    onboarding: target.onboarding ? { ...target.onboarding, layoutFrom: source.clientName } : target.onboarding,
+  };
+}
+
+/** How well a file's headings fit a saved layout: the share of that layout's matched columns found in the file. */
+export function layoutFit(headers: string[], mapping: ColumnMapping): { found: number; of: number; score: number } {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const have = new Set(headers.map(norm));
+  const wanted = [...new Set(Object.values(mapping.columns).filter(Boolean).map((h) => norm(h!)))];
+  const found = wanted.filter((h) => have.has(h)).length;
+  // A layout that also expects the file's extra columns fits better than one that only shares a few common headings.
+  const known = new Set([...wanted, ...(mapping.ignoredColumns ?? []).map(norm)]);
+  const extra = headers.filter((h) => h.trim() && !known.has(norm(h))).length;
+  const score = wanted.length ? found / wanted.length - (mapping.ignoredColumns ? extra * 0.02 : 0) : 0;
+  return { found, of: wanted.length, score };
+}

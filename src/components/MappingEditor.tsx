@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, gbp } from "@/lib/api";
 import { readWorkbook, type ParsedWorkbook } from "./sheet";
+import { layoutFit } from "@/lib/engine/onboarding";
 import { INPUT_FIELDS, PAY_ELEMENTS, isHolidayPayType, applyMapping, buildSageLines, guessHeaderRow, suggestColumns, normHeader, sageTotal, type ClientConfig, type InputField, type PayElement } from "@/lib/engine";
 
 export function MappingEditor({ client, onSaved }: { client: { id: string; config: ClientConfig }; onSaved: () => void }) {
@@ -15,6 +16,15 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
     const r = guessHeaderRow(sheet);
     return sheet[r].filter((c) => typeof c === "string" && c.trim()).map(String);
   }, [sheet]);
+  // Does this sample look like a layout another client already has? Offer it instead of matching from scratch.
+  const [layouts, setLayouts] = useState<{ id: string; name: string; since: string; mapping: ClientConfig["mapping"] }[]>([]);
+  useEffect(() => { api("/clients/layouts").then((r: any[]) => setLayouts(r.filter((c) => c.id !== client.id))).catch(() => {}); }, [client.id]);
+  const lookalike = useMemo(() => {
+    if (!sheet || !layouts.length) return null;
+    const best = layouts.map((c) => ({ c, fit: layoutFit(headers, c.mapping) })).filter((x) => x.fit.of >= 3).sort((a, b) => b.fit.score - a.fit.score || String(a.c.since).localeCompare(String(b.c.since)))[0]; // a tie goes to the longest-standing client, usually the original
+    return best && best.fit.score >= 0.8 ? best : null;
+  }, [sheet, layouts, headers]);
+  const [usedLookalike, setUsedLookalike] = useState("");
   const preview = useMemo(() => (sheet ? applyMapping(sheet, cfg.mapping) : null), [sheet, cfg]);
   const sage = preview ? buildSageLines(preview.lines, cfg) : [];
   const sites = Object.keys(cfg.paymentRefs);
@@ -51,6 +61,13 @@ export function MappingEditor({ client, onSaved }: { client: { id: string; confi
           <input type="file" accept=".xlsx,.csv" className="text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const w = await readWorkbook(f); setWb(w); const r = guessHeaderRow(w.sheets[0].data); const sug = suggestColumns(w.sheets[0].data[r].map((c) => String(c ?? ""))); setCfg((c) => ({ ...c, mapping: { ...c.mapping, columns: Object.keys(c.mapping.columns).length ? c.mapping.columns : sug } })); } }} />
         </div>
 
+        {lookalike && !usedLookalike && (
+          <div className="card flex flex-wrap items-center justify-between gap-3 border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+            <span>This file looks like <b>{lookalike.c.name}</b>'s layout: {lookalike.fit.found} of their {lookalike.fit.of} columns are here. Using theirs also brings their site or pay type rules.</span>
+            <button className="btn-ghost bg-white" onClick={() => { setCfg({ ...cfg, mapping: structuredClone(lookalike.c.mapping) }); setUsedLookalike(lookalike.c.id); }}>Use {lookalike.c.name}'s layout</button>
+          </div>
+        )}
+        {usedLookalike && <p className="text-sm text-slate-600">Using a copy of {layouts.find((c) => c.id === usedLookalike)?.name}'s layout. Check the matching below, then save. Sage codes are not copied.</p>}
         <div className="card p-6">
           <h3 className="mb-3 font-semibold">2. Match their columns to ours</h3>
           <div className="grid gap-3 md:grid-cols-2">

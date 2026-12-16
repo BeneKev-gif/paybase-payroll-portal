@@ -79,3 +79,20 @@ describe("setup steps", () => {
     expect(cfg.mapping.columns.employeeRef).toBe("Employee number");
   });
 });
+
+describe("matching another client's layout", () => {
+  it("copies the layout and the code rows, but not the Sage code numbers", async () => {
+    const { BEAST_PRESET, copyLayout, layoutFit } = await import("@/lib/engine");
+    const target = newClientConfig({ name: "Beast Two", payFrequency: "weekly", lane: "mapped", by: "Jordan" });
+    const c = copyLayout(target, { ...BEAST_PRESET, mapping: { ...BEAST_PRESET.mapping, ignoredColumns: ["Notes"] } });
+    expect(c.mapping.columns.basicHours).toBe("Basic Hours");
+    expect(c.mapping).not.toBe(BEAST_PRESET.mapping);
+    expect(c.paymentRefs).toEqual({ Main: {}, Maddox: {}, City: {}, "Second role": {} });
+    expect(c.payFrequency).toBe("weekly");
+    expect(c.onboarding!.layoutFrom).toBe("Beast");
+    expect(setupSteps(c, facts())[0]).toMatchObject({ state: "done" });
+    const beastHeaders = Object.values(BEAST_PRESET.mapping.columns) as string[];
+    expect(layoutFit(beastHeaders, BEAST_PRESET.mapping).score).toBe(1);
+    expect(layoutFit(["Emp", "Hours"], BEAST_PRESET.mapping).found).toBe(0);
+  });
+});

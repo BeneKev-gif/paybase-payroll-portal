@@ -3,7 +3,7 @@ import { z } from "zod";
 import { route, json } from "@/server/context";
 import { clients, payRuns } from "@/server/db/schema";
 import { audit } from "@/server/data";
-import { newClientConfig } from "@/lib/engine";
+import { copyLayout, newClientConfig } from "@/lib/engine";
 
 // ---------- Clients ----------
 export const GET = route("signed-in", async (ctx) => {
@@ -25,9 +25,18 @@ export const POST = route("staff", async (ctx) => {
     lane: z.enum(["template", "mapped", "custom"]),
     contactName: z.string().trim().max(120).optional(),
     contactEmail: z.union([z.literal(""), z.string().trim().email()]).optional(),
+    /** Their file matches another client's: start from a copy of that client's layout. */
+    layoutFrom: z.string().optional(),
   }).parse(await ctx.req.json());
-  const config = newClientConfig({ ...body, by: ctx.user.name });
+  const same = (await ctx.db.select({ name: clients.name }).from(clients)).some((c) => c.name.trim().toLowerCase() === body.name.toLowerCase());
+  if (same) return json({ error: `There's already a client called ${body.name}. Open that one, or use a different name.` }, 409);
+  let config = newClientConfig({ ...body, by: ctx.user.name });
+  if (body.layoutFrom && body.lane !== "template") {
+    const [src] = await ctx.db.select().from(clients).where(eq(clients.id, body.layoutFrom));
+    if (!src) return json({ error: "The client to copy the layout from wasn't found." }, 400);
+    config = copyLayout(config, src.config);
+  }
   const [cl] = await ctx.db.insert(clients).values({ name: body.name, config, contactEmail: body.contactEmail || null }).returning();
-  await audit(ctx, "Client setup started", { clientId: cl.id }, { lane: body.lane, payFrequency: body.payFrequency });
+  await audit(ctx, "Client setup started", { clientId: cl.id }, { lane: body.lane, payFrequency: body.payFrequency, layoutFrom: config.onboarding?.layoutFrom ?? null });
   return json({ id: cl.id });
 });

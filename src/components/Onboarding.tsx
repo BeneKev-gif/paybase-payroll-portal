@@ -61,7 +61,8 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
       case "layout": return (
         <div className="space-y-3 text-sm text-slate-600">
           <p>Load one of {client.name}'s real payroll files, match each column to ours, and leave the rest marked as not used. After that, if a new column with figures in it ever turns up, the payroll stops for someone to look at it instead of leaving that pay out.</p>
-          <Link className="btn-primary inline-flex" href={`${base}/mapping`}>Match their file</Link>
+          <Link className="btn-primary inline-flex" href={`${base}/mapping`}>{client.config.mapping.columns.employeeRef ? "Check or change the matching" : "Match their file"}</Link>
+          <CopyLayout clientId={client.id} onCopy={(id) => act({ action: "copy-layout", fromClientId: id })} />
           <p className="text-xs">Can't make it fit? It belongs in the custom lane: change the lane at the top.</p>
         </div>);
       case "sage-codes": return <Codes config={client.config} lane={ob.lane} onTick={() => act({ action: "tick", step: st.key })} done={st.state === "done"} base={base} />;
@@ -141,6 +142,28 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
       {made && <LoginMade made={made} lane={ob.lane} onClose={() => setMade(null)} />}
       {skip && <ReasonModal title={`Skip: ${skip.title.toLowerCase()}`} help={skip.key === "proof" ? "Only skip the proof run when there's no past payroll to compare with, for example a brand-new business. Say why. This goes in the audit trail." : "Say why this step isn't needed for this client. This goes in the audit trail."} cta="Skip step" onClose={() => setSkip(null)} onSubmit={async (note) => { await act({ action: "skip", step: skip.key, note }); }} />}
       {explain && <ReasonModal title="Explain the differences" help="Say why the portal and Sage differ for this past payroll, and why the setup is still right (for example: Sage added pension opt-out refunds the client's file doesn't show). This goes in the audit trail." cta="Accept the proof run" onClose={() => setExplain(false)} onSubmit={async (note) => { await act({ action: "tick", step: "proof", note }); }} />}
+    </div>
+  );
+}
+
+/** Same file as a client we already have: copy that client's layout (a copy, not a link). */
+function CopyLayout({ clientId, onCopy }: { clientId: string; onCopy: (id: string) => Promise<unknown> }) {
+  const [list, setList] = useState<{ id: string; name: string; payFrequency: string }[]>([]);
+  const [from, setFrom] = useState("");
+  const [done, setDone] = useState("");
+  useEffect(() => { api("/clients/layouts").then((r: any[]) => setList(r.filter((c) => c.id !== clientId))).catch(() => {}); }, [clientId]);
+  if (!list.length) return null;
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="font-semibold text-ink">Same file as a client we already have?</div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <select className="input max-w-xs" value={from} onChange={(e) => setFrom(e.target.value)}>
+          <option value="">Choose the client…</option>
+          {list.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.payFrequency})</option>)}
+        </select>
+        <button className="btn-ghost" disabled={!from} onClick={async () => { await onCopy(from); setDone(list.find((c) => c.id === from)?.name ?? ""); }}>Copy their layout</button>
+      </div>
+      <p className="mt-1 text-xs">{done ? `Copied from ${done}. Sage code numbers were left blank: enter this client's own.` : "Copies which column is which. A copy, not a link: changing one later never affects the other. Sage code numbers aren't copied."}</p>
     </div>
   );
 }

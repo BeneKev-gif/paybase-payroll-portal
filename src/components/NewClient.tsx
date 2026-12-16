@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { Modal } from "@/components/ui";
@@ -10,11 +10,15 @@ import { LANES, type Lane } from "@/lib/engine";
 export function NewClient({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [f, setF] = useState({ name: "", payFrequency: "monthly", lane: "template" as Lane, contactName: "", contactEmail: "" });
+  const [matches, setMatches] = useState<"" | "yes" | "no">("");
+  const [from, setFrom] = useState("");
+  const [layouts, setLayouts] = useState<{ id: string; name: string; payFrequency: string }[]>([]);
+  useEffect(() => { api("/clients/layouts").then(setLayouts).catch(() => setLayouts([])); }, []);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const create = async () => {
     setBusy(true); setErr("");
-    try { const r = await api<{ id: string }>("/clients", { json: f }); router.push(`/clients/${r.id}/setup`); }
+    try { const r = await api<{ id: string }>("/clients", { json: { ...f, layoutFrom: f.lane === "mapped" && matches === "yes" && from ? from : undefined } }); router.push(`/clients/${r.id}/setup`); }
     catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
@@ -36,9 +40,27 @@ export function NewClient({ onClose }: { onClose: () => void }) {
           </button>
         ))}
       </div>
-      {f.lane !== "template" && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Worth one more try first: our template needs no setup and nothing can break when they change their spreadsheet. {f.lane === "custom" ? "Custom work also needs a setup fee agreed before anyone builds it." : ""}</p>}
+      {f.lane === "mapped" && (
+        <div className="mt-4 rounded-xl border border-slate-200 p-4 text-sm">
+          <div className="font-semibold">Does their file match a client we already have?</div>
+          <p className="mt-0.5 text-slate-500">For example the same rota or till system. Their layout is copied as a starting point, not linked: changing one later never affects the other.</p>
+          <div className="mt-2 flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-1.5"><input type="radio" checked={matches === "no"} onChange={() => setMatches("no")} />No, or not sure</label>
+            <label className="flex items-center gap-1.5"><input type="radio" checked={matches === "yes"} onChange={() => setMatches("yes")} />Yes</label>
+            {matches === "yes" && (
+              <select className="input max-w-xs" value={from} onChange={(e) => setFrom(e.target.value)}>
+                <option value="">Choose the client…</option>
+                {layouts.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.payFrequency})</option>)}
+              </select>
+            )}
+          </div>
+          {matches === "yes" && from && <p className="mt-2 text-xs text-slate-500">Copied: which column is which, site or pay type rows, and columns not used. Not copied: Sage code numbers (they belong to each client's own Sage company) and their people. The proof run then checks the copy against this client's own past payroll.</p>}
+          {matches === "no" && <p className="mt-2 text-xs text-slate-500">Not sure? When you load their file on the next screen, the portal tells you if it looks like a client we already have.</p>}
+        </div>
+      )}
+      {f.lane !== "template" && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Worth one more try first: our template needs no setup and nothing can break when they change their spreadsheet. {f.lane === "custom" ? "Custom work also needs a setup fee agreed before anyone builds it. If they use the same system as a client we already have, choose their own layout and copy that client instead." : ""}</p>}
       {err && <p className="mt-3 text-sm text-rose-600">{err}</p>}
-      <div className="mt-5 flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.name.trim()} onClick={create}>Start setup</button></div>
+      <div className="mt-5 flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy || !f.name.trim() || (f.lane === "mapped" && matches === "yes" && !from)} onClick={create}>Start setup</button></div>
     </Modal>
   );
 }
