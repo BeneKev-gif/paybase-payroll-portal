@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseAnyBankCsv, reconcile, checkBankFile } from "../src/engine";
-import type { PayLine } from "../src/engine";
+import { parseAnyBankCsv, reconcile, checkBankFile } from "@/lib/engine";
+import type { PayLine } from "@/lib/engine";
 
 // Synthetic data only.
 const line = (employeeRef: string, forename: string, surname: string, hours: number): PayLine => ({ rowNumber: 1, employeeRef, forename, surname, site: "Main", comment: "", basicHours: hours, basicRate: 13.5, overtimeHours: 0, overtimeRate: 0, holidayHours: 0, holidayRate: 0, tronc: 0, tips: 0, bonus: 0, ssp: 0, deductions: 0, total: null });

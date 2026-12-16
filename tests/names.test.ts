@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { splitName } from "../src/engine/names";
-import { applyMapping, suggestColumns } from "../src/engine/mapping";
-import { matchStarterColumns, rowToStarter } from "../src/engine/starterSheet";
+import { splitName } from "@/lib/engine/names";
+import { applyMapping, suggestColumns } from "@/lib/engine/mapping";
+import { matchStarterColumns, rowToStarter } from "@/lib/engine/starterSheet";
 
 describe("one full-name column", () => {
   it("splits names", () => {
@@ -32,8 +32,8 @@ describe("one full-name column", () => {
 
 describe("holiday pay as an amount", () => {
   it("adds it to gross, uses the last of two TOTAL columns, and goes to Sage on the holiday code", async () => {
-    const { totals } = await import("../src/engine/checks");
-    const { buildSageLines } = await import("../src/engine/sage");
+    const { totals } = await import("@/lib/engine/checks");
+    const { buildSageLines } = await import("@/lib/engine/sage");
     const sheet = [["Candidate ID", "Candidate", "Total Hours", "Hourly Rate (£)", "TOTAL (£)", "Holiday Pay (£)", "TOTAL (£)"], ["4339", "Jamie Example", 12, 26.96, 323.52, 39, 362.52]];
     const s = suggestColumns(sheet[0] as string[]);
     expect(s).toMatchObject({ basicHours: "Total Hours", basicRate: "Hourly Rate (£)", holidayPay: "Holiday Pay (£)" });
@@ -47,8 +47,8 @@ describe("holiday pay as an amount", () => {
 
 describe("one rounding rule", () => {
   it("Sage import total always equals the approved gross, with a row per shift and odd hours", async () => {
-    const { totals } = await import("../src/engine/checks");
-    const { buildSageLines, sageTotal } = await import("../src/engine/sage");
+    const { totals } = await import("@/lib/engine/checks");
+    const { buildSageLines, sageTotal } = await import("@/lib/engine/sage");
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const lines = Array.from({ length: 400 }, (_, i) => ({ rowNumber: i + 2, employeeRef: String(1000 + (i % 37)), forename: "A", surname: "B", site: "Main", comment: "",
       basicHours: Math.round(rnd() * 1200) / 100 + rnd() / 300, basicRate: [12.71, 26.96, 14.333][i % 3], overtimeHours: 0, overtimeRate: 0, holidayHours: 0, holidayRate: 0,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyMapping, buildSageLines, runChecks, sageCsv, sageTotal, totals, parseBankFile, checkBankFile, parseNumber, BEAST_PRESET, applicableRate, evaluateChecklist, waitingOnClient } from "../src/engine";
-import type { Employee } from "../src/engine";
+import { applyMapping, buildSageLines, runChecks, sageCsv, sageTotal, totals, parseBankFile, checkBankFile, parseNumber, BEAST_PRESET, applicableRate, evaluateChecklist, waitingOnClient } from "@/lib/engine";
+import type { Employee } from "@/lib/engine";
 
 // Synthetic data only. Real client files never go in the repository.
 const header = ["Employee No:", "Employee Name:", "Surname:", "Basic Hours", "Basic Hourly Rate", "Total Hourly", "Holiday hours", "Holiday Hourly Rate", "Total Holiday", "Gross Tronc", "CC Tips", "SSP", "Comments", "Total"];

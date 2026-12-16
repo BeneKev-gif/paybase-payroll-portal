@@ -10,3 +10,7 @@ samples/
 *.csv
 !tests/fixtures/*.csv
 scripts/_local*
+.next
+.open-next
+next-env.d.ts
+*.tsbuildinfo

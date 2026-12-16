@@ -4,7 +4,7 @@
  * Usage: wrangler d1 execute ... --json --command "select id, forename from employees where forename = surname and instr(forename, ' ') > 0" | npx tsx scripts/fix-names.ts
  */
 import { readFileSync } from "node:fs";
-import { splitName } from "../src/engine/names";
+import { splitName } from "@/lib/engine/names";
 
 const rows = (JSON.parse(readFileSync(0, "utf8"))[0]?.results ?? []) as { id: string; forename: string }[];
 const q = (v: string) => `'${v.replace(/'/g, "''")}'`;

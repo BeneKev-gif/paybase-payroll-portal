@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import readXlsx from "read-excel-file/node";
-import { applyMapping, buildSageLines, parseSageCsv, BEAST_PRESET } from "../src/engine";
+import { applyMapping, buildSageLines, parseSageCsv, BEAST_PRESET } from "@/lib/engine";
 
 const dir = process.env.PAYBASE_SAMPLES;
 const run = dir && existsSync(join(dir, "payroll.xlsx")) ? describe : describe.skip;
