@@ -100,6 +100,14 @@ export interface ClientConfig {
   sageEmployeeRef?: "employeeNumber" | "sageReference";
   /** Include the £ sign in the Sage Rate column (legacy behaviour). Default false. */
   sageRateWithPoundSign?: boolean;
+  /**
+   * The employer this payroll belongs to. One employer can have several payrolls (weekly, four-weekly, two monthly...),
+   * each set up as its own client record with its own people, layout, codes, rules and cut-off, because Sage 50 gives
+   * each employee one pay frequency. Their client login sees all of the employer's payrolls. Not set: a single payroll.
+   */
+  employer?: { id: string; name: string };
+  /** This payroll's name within the employer, e.g. "Weekly staff" or "Monthly salaried". */
+  payrollName?: string;
   /** Setting up a new client (see engine/onboarding). Clients set up before this existed have none and count as live. */
   onboarding?: OnboardingState;
 }

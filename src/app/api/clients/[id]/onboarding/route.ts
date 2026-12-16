@@ -1,8 +1,8 @@
-import { and, count, eq, ne } from "drizzle-orm";
+import { and, count, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { route, json, type Ctx } from "@/server/context";
 import { clients, employees, payRuns, users } from "@/server/db/schema";
-import { audit, loadClient } from "@/server/data";
+import { audit, employerPayrolls, loadClient } from "@/server/data";
 import { hashPassword } from "@/server/password";
 import { changeLane, copyLayout, readyToGoLive, setupSteps, type ClientConfig, type SetupFacts } from "@/lib/engine";
 
@@ -13,7 +13,8 @@ async function facts(ctx: Ctx<{ id: string }>, cl: Client): Promise<{ facts: Set
   const proofId = cl.config.onboarding?.proofRunId ?? null;
   const [[emps], [logins], [runs]] = await Promise.all([
     ctx.db.select({ n: count() }).from(employees).where(eq(employees.clientId, id)),
-    ctx.db.select({ n: count() }).from(users).where(and(eq(users.clientId, id), eq(users.role, "client"))),
+    // A login for any of the employer's payrolls sees this one too.
+    employerPayrolls(ctx.db, id).then((ps) => ctx.db.select({ n: count() }).from(users).where(and(inArray(users.clientId, ps.map((p) => p.id)), eq(users.role, "client")))),
     ctx.db.select({ n: count() }).from(payRuns).where(proofId ? and(eq(payRuns.clientId, id), ne(payRuns.id, proofId)) : eq(payRuns.clientId, id)),
   ]);
   let proof: SetupFacts["proof"] = null, proofRun = null;
@@ -35,8 +36,9 @@ export const GET = route<{ id: string }>("staff", async (ctx) => {
   if (!cl.config.onboarding) return json({ onboarding: null, steps: [] });
   const f = await facts(ctx, cl);
   const steps = setupSteps(cl.config, f.facts);
-  const logins = await ctx.db.select({ name: users.name, email: users.email }).from(users).where(and(eq(users.clientId, cl.id), eq(users.role, "client")));
-  return json({ onboarding: cl.config.onboarding, steps, ready: readyToGoLive(steps), facts: f.facts, proofRun: f.proofRun, logins });
+  const payrolls = await employerPayrolls(ctx.db, cl.id);
+  const logins = await ctx.db.select({ name: users.name, email: users.email }).from(users).where(and(inArray(users.clientId, payrolls.map((p) => p.id)), eq(users.role, "client")));
+  return json({ onboarding: cl.config.onboarding, payrolls, steps, ready: readyToGoLive(steps), facts: f.facts, proofRun: f.proofRun, logins });
 });
 
 const Action = z.discriminatedUnion("action", [

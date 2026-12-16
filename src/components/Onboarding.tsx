@@ -12,6 +12,7 @@ import { LANES, PAY_ELEMENTS, applyMapping, readAdjustmentWorkbook, type ClientC
 import { ReportFormatError, mergePaymentSummaryPart2, parsePaymentSummaryPart1 } from "@/lib/engine/sageReports";
 
 interface Setup {
+  payrolls?: { id: string; name: string; payrollName: string | null }[];
   onboarding: NonNullable<ClientConfig["onboarding"]>;
   steps: SetupStep[];
   ready: boolean;
@@ -94,6 +95,7 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
             <div className="eyebrow">Setting up · {done} of {s.steps.length} steps done</div>
             <h2 className="mt-1 text-xl font-bold">{lane.name}</h2>
             <p className="mt-1 max-w-2xl text-sm text-slate-600">{lane.setup}</p>
+            <Payrolls client={client} payrolls={s.payrolls ?? []} />
           </div>
           {ob.lane === "template" && <button className="btn-ghost" onClick={async () => downloadTemplate(client.name, await api(`/clients/${client.id}/employees`))}>Download their template</button>}
         </div>
@@ -143,6 +145,17 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
       {skip && <ReasonModal title={`Skip: ${skip.title.toLowerCase()}`} help={skip.key === "proof" ? "Only skip the proof run when there's no past payroll to compare with, for example a brand-new business. Say why. This goes in the audit trail." : "Say why this step isn't needed for this client. This goes in the audit trail."} cta="Skip step" onClose={() => setSkip(null)} onSubmit={async (note) => { await act({ action: "skip", step: skip.key, note }); }} />}
       {explain && <ReasonModal title="Explain the differences" help="Say why the portal and Sage differ for this past payroll, and why the setup is still right (for example: Sage added pension opt-out refunds the client's file doesn't show). This goes in the audit trail." cta="Accept the proof run" onClose={() => setExplain(false)} onSubmit={async (note) => { await act({ action: "tick", step: "proof", note }); }} />}
     </div>
+  );
+}
+
+/** One employer, several payrolls: each is set up on its own, and this links between them. */
+function Payrolls({ client, payrolls }: { client: { id: string; name: string; config: ClientConfig }; payrolls: { id: string; name: string; payrollName: string | null }[] }) {
+  const others = payrolls.filter((p) => p.id !== client.id);
+  return (
+    <p className="mt-2 text-sm text-slate-600">
+      {others.length > 0 && <>{client.config.employer?.name}'s other payrolls: {others.map((p, i) => <span key={p.id}>{i > 0 && ", "}<Link className="font-semibold text-brand-700" href={`/clients/${p.id}`}>{p.payrollName ?? p.name}</Link></span>)}. </>}
+      <Link className="font-semibold text-brand-700" href={`/clients?new=1&employerOf=${client.id}`}>Add another payroll for {client.config.employer?.name ?? client.name}</Link>
+    </p>
   );
 }
 

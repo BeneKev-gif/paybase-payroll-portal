@@ -207,6 +207,16 @@ export const summaryRow = z.object({
   niableEarnings: z.number().optional(), employerNic: z.number().optional(), employerPension: z.number().optional(), taxCode: z.string().optional(), niCategory: z.string().optional(),
 });
 
+/** Every payroll of the employer this payroll belongs to (just itself when the employer has one payroll). */
+export async function employerPayrolls(db: Ctx["db"], clientId: string) {
+  const [me] = await db.select().from(clients).where(eq(clients.id, clientId));
+  if (!me) return [];
+  const emp = me.config.employer?.id;
+  if (!emp) return [{ id: me.id, name: me.name, payrollName: me.config.payrollName ?? null }];
+  const all = await db.select({ id: clients.id, name: clients.name, config: clients.config }).from(clients).orderBy(asc(clients.name));
+  return all.filter((c) => c.config.employer?.id === emp).map((c) => ({ id: c.id, name: c.name, payrollName: c.config.payrollName ?? null }));
+}
+
 /** The client's setup proof run, if any (see engine/onboarding). */
 export async function proofRunId(ctx: Pick<Ctx, "db">, clientId: string) {
   const [cl] = await ctx.db.select({ config: clients.config }).from(clients).where(eq(clients.id, clientId));

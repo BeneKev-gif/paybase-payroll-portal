@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 
-export interface User { id: string; name: string; email: string; role: "staff" | "client"; clientId: string | null }
+export interface User { id: string; name: string; email: string; role: "staff" | "client"; clientId: string | null; payrolls?: { id: string; name: string }[] }
 const Ctx = createContext<{ user: User | null; loading: boolean; setUser: (u: User | null) => void }>({ user: null, loading: true, setUser: () => {} });
 
 export function SessionProvider({ children }: { children: ReactNode }) {
