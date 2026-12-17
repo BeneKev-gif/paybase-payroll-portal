@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, gbp } from "@/lib/api";
 import { readWorkbook, type ParsedWorkbook } from "./sheet";
 import { layoutFit } from "@/lib/engine/onboarding";
+import { readAdjustmentWorkbook } from "@/lib/engine/adjustments";
 import { INPUT_FIELDS, PAY_ELEMENTS, isHolidayPayType, applyMapping, buildSageLines, guessHeaderRow, suggestColumns, normHeader, sageTotal, type ClientConfig, type InputField, type PayElement } from "@/lib/engine";
 
 export type MappingPart = "layout" | "codes" | "rules";
@@ -46,6 +47,7 @@ export function MappingEditor({ client, onSaved, parts = ["layout", "codes", "ru
     setCfg({ ...cfg, mapping: { ...cfg.mapping, holidayPayTypes: on ? [...new Set([...current, t])] : current.filter((x) => x !== t) } });
   };
   const adj = cfg.adjustments ?? { paymentCodes: {}, deductionCodes: {} };
+  const [adjNote, setAdjNote] = useState("");
   // Rebuilt in the same order, so renaming a row keeps it (and the cursor) where it is.
   const setAdj = (kind: "paymentCodes" | "deductionCodes", label: string, code: string, rename?: string) => {
     const entries = Object.entries(adj[kind]);
@@ -160,6 +162,28 @@ export function MappingEditor({ client, onSaved, parts = ["layout", "codes", "ru
         <div className="card p-6">
           <h3 className="font-semibold">{parts.length === 3 && "4b. "}Adjustment sheet codes</h3>
           <p className="mb-3 text-sm text-slate-500">For clients who send a separate sheet of salaries, expenses, deductions, leavers and changes. Each column heading on their sheet needs its Sage code. Sage numbers payments and deductions separately. Anything without a code is flagged on the payroll, so you can add it then.</p>
+          <div className="mb-4 rounded-lg bg-slate-50 p-3 text-sm">
+            <label className="font-semibold text-brand-700 underline cursor-pointer">Read the headings from one of their adjustment sheets
+              <input type="file" accept=".xlsx,.xls" className="hidden" onChange={async (e) => {
+                const f = e.target.files?.[0]; e.target.value = "";
+                if (!f) return;
+                try {
+                  const w = await readWorkbook(f);
+                  const r = readAdjustmentWorkbook(w.sheets.map((s) => ({ name: s.name, data: s.data })));
+                  const next = { paymentCodes: { ...adj.paymentCodes }, deductionCodes: { ...adj.deductionCodes } };
+                  let added = 0;
+                  for (const l of r.lines) {
+                    const x = l.extra!; const kind = x.kind === "deduction" ? "deductionCodes" : "paymentCodes";
+                    if (!(x.label in next[kind])) { next[kind][x.label] = 0; added++; }
+                  }
+                  setCfg({ ...cfg, adjustments: next });
+                  setAdjNote(added ? `${added} heading${added > 1 ? "s" : ""} added from ${f.name}. Enter each one's Sage code, then save.` : `Every heading in ${f.name} already has a row.`);
+                } catch { setAdjNote(`${f.name} couldn't be read as an adjustment sheet.`); }
+              }} />
+            </label>
+            <span className="text-slate-500"> Every payment and deduction heading on it gets a row below, so none is missed before the first payroll.</span>
+            {adjNote && <p className="mt-1 text-slate-700">{adjNote}</p>}
+          </div>
           <div className="grid gap-6 md:grid-cols-2">
             {(["paymentCodes", "deductionCodes"] as const).map((kind) => (
               <div key={kind}>

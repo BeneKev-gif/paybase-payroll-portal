@@ -32,6 +32,8 @@ export function missingEmployeeInfo(e: EmployeeLike, today = new Date().toISOStr
 function listMissing(e: EmployeeLike, today: string): MissingInfo[] {
   if (e.leaveDate && e.leaveDate < today) return [];
   const d = e.details ?? {};
+  // Already on the client's Sage payroll: Sage holds their details, so the client isn't asked for them again.
+  if (d.inSage === "yes") return [];
   const out: MissingInfo[] = [];
   if (!e.dateOfBirth) out.push({ field: "dateOfBirth", label: "Date of birth", why: "HMRC needs it, and it decides their minimum wage rate." });
   if (!d.gender) out.push({ field: "gender", label: "Gender", why: "HMRC needs it on the first payroll submission." });

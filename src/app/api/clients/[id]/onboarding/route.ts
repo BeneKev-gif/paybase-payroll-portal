@@ -2,9 +2,9 @@ import { and, count, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { route, json, type Ctx } from "@/server/context";
 import { clients, employees, payRuns, users } from "@/server/db/schema";
-import { audit, employerPayrolls, loadClient, openCalendarRuns } from "@/server/data";
+import { audit, employerPayrolls, EmployeeRow, insertMany, loadClient, openCalendarRuns } from "@/server/data";
 import { hashPassword } from "@/server/password";
-import { changeLane, copyLayout, readyToGoLive, setupSteps, type ClientConfig, type SetupFacts } from "@/lib/engine";
+import { adjustmentHeadingsWithoutCode, changeLane, copyLayout, readyToGoLive, setupSteps, type ClientConfig, type SetupFacts } from "@/lib/engine";
 
 type Client = typeof clients.$inferSelect;
 
@@ -54,6 +54,7 @@ const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("invite"), name: z.string().trim().min(1).max(120), email: z.string().trim().toLowerCase().email() }),
   z.object({ action: z.literal("go-live") }),
   z.object({ action: z.literal("copy-layout"), fromClientId: z.string() }),
+  z.object({ action: z.literal("people-from-proof") }),
 ]);
 
 /** Readable one-off password: no look-alike characters, about 60 bits. */
@@ -77,7 +78,12 @@ export const POST = route<{ id: string }>("staff", async (ctx) => {
   let extra: Record<string, unknown> = {};
 
   switch (a.action) {
-    case "tick": o.ticks[a.step] = { by, at, ...(a.note ? { note: a.note } : {}) }; break;
+    case "tick": {
+      const blank = a.step === "sage-codes" ? adjustmentHeadingsWithoutCode(config) : [];
+      if (blank.length) return json({ error: `Enter a Sage code for every adjustment sheet heading first: ${blank.join(", ")}.` }, 400);
+      o.ticks[a.step] = { by, at, ...(a.note ? { note: a.note } : {}) };
+      break;
+    }
     case "skip": o.ticks[a.step] = { by, at, note: a.note, skipped: true }; break;
     case "untick": delete o.ticks[a.step]; break;
     case "lane": config = changeLane(config, a.lane); break;
@@ -107,6 +113,26 @@ export const POST = route<{ id: string }>("staff", async (ctx) => {
       const [src] = await ctx.db.select().from(clients).where(eq(clients.id, a.fromClientId));
       if (!src) return json({ error: "That client wasn't found." }, 404);
       config = copyLayout(config, src.config);
+      break;
+    }
+    case "people-from-proof": {
+      // Everyone Sage paid in the past payroll is already on the client's payroll: add them as existing employees
+      // (not new starters), so the first real payroll doesn't ask the client to set up everybody again.
+      const [r] = o.proofRunId ? await ctx.db.select().from(payRuns).where(eq(payRuns.id, o.proofRunId)) : [];
+      if (!r?.sageSummary?.length) return json({ error: "Compare the proof run with Sage's Payment Summary first." }, 400);
+      const have = new Set((await ctx.db.select({ ref: employees.employeeRef }).from(employees).where(eq(employees.clientId, cl.id))).map((e) => e.ref));
+      const fromFile = new Map((r.lines ?? []).map((l) => [l.employeeRef, l]));
+      const rows: EmployeeRow[] = [];
+      for (const s of r.sageSummary) {
+        if (have.has(s.employeeRef)) continue;
+        have.add(s.employeeRef);
+        const l = fromFile.get(s.employeeRef);
+        const parts = s.name.trim().split(/\s+/);
+        rows.push({ clientId: cl.id, employeeRef: s.employeeRef, forename: l?.forename || parts[0] || "?", surname: l?.surname || parts.slice(1).join(" ") || "?",
+          details: { inSage: "yes", addedBy: `${by} (staff), from the proof run's Sage Payment Summary` } });
+      }
+      await insertMany(ctx.db, employees, rows);
+      extra = { added: rows.length };
       break;
     }
     case "go-live": {

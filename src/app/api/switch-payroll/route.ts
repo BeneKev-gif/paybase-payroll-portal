@@ -11,7 +11,7 @@ export const POST = route("signed-in", async (ctx) => {
   const { clientId } = z.object({ clientId: z.string() }).parse(await ctx.req.json());
   const [u] = await ctx.db.select().from(users).where(eq(users.id, ctx.user.id));
   if (!u?.clientId) return json({ error: "Not found" }, 404);
-  const payrolls = await employerPayrolls(ctx.db, u.clientId);
+  const payrolls = await employerPayrolls(ctx.db, u.clientId, true);
   if (!payrolls.some((p) => p.id === clientId)) return json({ error: "Not found" }, 404);
   const session: SessionUser = { id: u.id, name: u.name, email: u.email, role: u.role, clientId,
     ...(payrolls.length > 1 ? { payrolls: payrolls.map((p) => ({ id: p.id, name: p.payrollName ?? p.name })) } : {}) };

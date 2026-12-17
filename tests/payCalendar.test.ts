@@ -53,3 +53,12 @@ describe("pay calendar", () => {
     expect(calendarProblem("monthly", { firstPeriodStart: "2026-12-01", firstPeriodEnd: "2026-12-31", firstPayDate: "2026-12-31" })).toBeNull();
   });
 });
+
+describe("next payroll after approval", () => {
+  it("opens the following payroll once the next one is approved or closed", () => {
+    const c = { firstPeriodStart: "2026-11-23", firstPeriodEnd: "2026-11-29", firstPayDate: "2026-12-04", setAt: "2026-12-01T09:00:00Z", setBy: "t" };
+    const wk = { periodStart: "2026-11-23", periodEnd: "2026-11-29", payDate: "2026-12-04" };
+    expect(periodsToOpen("weekly", c, [wk], "2026-12-02")).toEqual([]);
+    expect(periodsToOpen("weekly", c, [{ ...wk, done: true }], "2026-12-02").map((p) => p.payDate)).toEqual(["2026-12-11"]);
+  });
+});

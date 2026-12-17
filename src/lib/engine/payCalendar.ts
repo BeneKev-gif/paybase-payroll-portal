@@ -97,17 +97,20 @@ export function upcomingPeriods(freq: Freq, cal: PayCalendar, from: string, coun
 /**
  * Which payrolls should be open today and aren't yet. The next payroll (the first pay date from today on)
  * is always open, so the client always has somewhere to send hours; any period missed in between is opened too.
- * Nothing paid before the calendar was set is opened, and at most `max` at a time.
+ * Once that next payroll has been approved by the client (or closed), the one after it opens too, so a client who
+ * wants to send early can. Nothing paid before the calendar was set is opened, and at most `max` at a time.
  */
-export function periodsToOpen(freq: Freq, cal: PayCalendar, existing: { periodStart: string; periodEnd: string; payDate: string }[], today: string, max = 6): CalendarPeriod[] {
+export function periodsToOpen(freq: Freq, cal: PayCalendar, existing: { periodStart: string; periodEnd: string; payDate: string; done?: boolean }[], today: string, max = 6): CalendarPeriod[] {
   // A payroll already open for any of the same days (staff opened it by hand, say) is left alone: never two for one period.
-  const clash = (p: CalendarPeriod) => existing.some((r) => r.payDate === p.payDate || (r.periodStart <= p.periodEnd && r.periodEnd >= p.periodStart));
+  const clashing = (p: CalendarPeriod) => existing.filter((r) => r.payDate === p.payDate || (r.periodStart <= p.periodEnd && r.periodEnd >= p.periodStart));
   const floor = cal.setAt.slice(0, 10);
   const out: CalendarPeriod[] = [];
   for (let n = 0; n < 2000; n++) {
     const p = nthPeriod(freq, cal, n);
-    if (p.payDate >= floor && !clash(p)) out.push(p);
-    if (p.payDate >= today && p.payDate >= floor) break;
+    const c = clashing(p);
+    if (p.payDate >= floor && !c.length) out.push(p);
+    // Stop at the next payroll, unless it already exists and is finished with: then the one after it is next.
+    if (p.payDate >= today && p.payDate >= floor && !(c.length && c.every((r) => r.done))) break;
   }
   return out.slice(-max);
 }

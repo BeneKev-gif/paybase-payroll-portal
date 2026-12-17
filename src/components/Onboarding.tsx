@@ -81,8 +81,12 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
         </div>);
       case "employees": return (
         <div className="space-y-3 text-sm text-slate-600">
-          <p>Load everyone once, from Sage's Employee Details report or the client's own list. After that, each payroll only brings in genuine new starters.</p>
+          <p>Load everyone once, from Sage's Employee Details report or the client's own list. After that, each payroll only brings in genuine new starters. People loaded from Sage aren't asked for bank or HMRC details, because Sage already holds them.</p>
           <EmployeeImport clientId={client.id} onDone={refresh} />
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p><b>No Sage export?</b> Do the proof run first, then add everyone Sage paid in that past payroll as existing employees.</p>
+            <button className="btn-ghost mt-2" disabled={!s.proofRun?.reconciliation} onClick={() => act({ action: "people-from-proof" }).catch(() => {})}>{s.proofRun?.reconciliation ? `Add everyone Sage paid in the proof run (${s.proofRun.reconciliation.rows.filter((x: any) => x.sageGross !== null).length} people)` : "Available once the proof run is compared with Sage"}</button>
+          </div>
         </div>);
       case "proof": return <Proof client={client} s={s} step={st} act={act} onExplain={() => setExplain(true)} reload={load} />;
       case "login": return <Invite ob={ob} logins={s.logins} act={act} onMade={setMade} />;
@@ -151,7 +155,7 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
       </div>
 
       {made && <LoginMade made={made} lane={ob.lane} onClose={() => setMade(null)} />}
-      {skip && <ReasonModal title={`Skip: ${skip.title.toLowerCase()}`} help={skip.key === "proof" ? "Only skip the proof run when there's no past payroll to compare with, for example a brand-new business. Say why. This goes in the audit trail." : "Say why this step isn't needed for this client. This goes in the audit trail."} cta="Skip step" onClose={() => setSkip(null)} onSubmit={async (note) => { await act({ action: "skip", step: skip.key, note }); }} />}
+      {skip && <ReasonModal title={`Skip: ${skip.title.toLowerCase()}`} help={skip.key === "proof" ? "Only skip the proof run when there's no past payroll to compare with, for example a brand-new business. Say why. This goes in the audit trail." : skip.key === "employees" ? "Only skip this for a business with nobody on the payroll yet. Otherwise everyone in the first payroll arrives as a new starter: the client is asked to set each one up and staff get an item for each. Say why. This goes in the audit trail." : "Say why this step isn't needed for this client. This goes in the audit trail."} cta="Skip step" onClose={() => setSkip(null)} onSubmit={async (note) => { await act({ action: "skip", step: skip.key, note }); }} />}
       {explain && <ReasonModal title="Explain the differences" help="Say why the portal and Sage differ for this past payroll, and why the setup is still right (for example: Sage added pension opt-out refunds the client's file doesn't show). This goes in the audit trail." cta="Accept the proof run" onClose={() => setExplain(false)} onSubmit={async (note) => { await act({ action: "tick", step: "proof", note }); }} />}
     </div>
   );

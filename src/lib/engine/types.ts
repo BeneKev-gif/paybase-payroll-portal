@@ -206,6 +206,8 @@ export interface Employee {
   sageRef?: string | null;
   /** Bank details came from the client and nobody at the bureau has confirmed them with the employee yet. */
   bankUnverified?: boolean;
+  /** Already on the client's Sage payroll (loaded from a Sage report or a past payroll Sage paid): Sage holds their bank and HMRC details. */
+  paidBySage?: boolean;
 }
 
 export type Severity = "blocker" | "warning" | "info";

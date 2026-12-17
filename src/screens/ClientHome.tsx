@@ -27,7 +27,9 @@ export function ClientHome() {
     api(`/clients/${user.clientId}/invoices`).then(setInvs);
   }, [user]);
   // The run the client should look at: the earliest one not finished, else nothing.
-  const current = runs ? [...runs].reverse().find((r) => r.status !== "completed") : undefined;
+  // Once the client has approved a payroll, the next one (opened by the pay calendar) is what they work on.
+  const unfinished = runs ? [...runs].reverse().filter((r) => r.status !== "completed") : [];
+  const current = unfinished.find((r) => !r.clientApprovedAt) ?? unfinished[0];
   useEffect(() => { if (current?.id && current.status === "client_fixing") api(`/runs/${current.id}`).then(setDetail); }, [current?.id, current?.status]);
   if (!runs || !client) return null;
 

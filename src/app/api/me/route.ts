@@ -5,6 +5,6 @@ import { employerPayrolls } from "@/server/data";
 export const GET = route("signed-in", async (ctx) => {
   const u = ctx.user;
   if (u.role !== "client" || !u.clientId) return json(u);
-  const payrolls = await employerPayrolls(ctx.db, u.clientId);
+  const payrolls = await employerPayrolls(ctx.db, u.clientId, true);
   return json({ ...u, payrolls: payrolls.length > 1 ? payrolls.map((p) => ({ id: p.id, name: p.payrollName ?? p.name })) : undefined });
 });

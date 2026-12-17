@@ -154,12 +154,15 @@ export function setupSteps(config: ClientConfig, facts: SetupFacts): SetupStep[]
         if (lane === "custom" && out[out.length - 1].state === "todo" && !t("custom-build")) out[out.length - 1].state = "waiting";
         break;
       }
-      case "sage-codes":
+      case "sage-codes": {
+        const blank = adjustmentHeadingsWithoutCode(config);
         out.push(manual(k, "Check the Sage payment codes", lane === "template"
           ? "Template clients use our standard code numbers. Check this client's Sage company uses the same numbers."
-          : "Each kind of pay needs the code number it has in this client's Sage company.",
-        codes ? `${codes} code${codes === 1 ? "" : "s"} entered. Tick once they match the client's Sage company.` : "No codes entered yet"));
+          : "Each kind of pay needs the code number it has in this client's Sage company, including every heading on their adjustment sheet if they send one.",
+        blank.length ? `${blank.length} adjustment sheet heading${blank.length === 1 ? " has" : "s have"} no code yet: ${blank.join(", ")}`
+          : codes ? `${codes} code${codes === 1 ? "" : "s"} entered. Tick once they match the client's Sage company.` : "No codes entered yet"));
         break;
+      }
       case "rules": {
         const h = config.holidayRule;
         const rule = h.type === "accrual" ? `holiday accrues at ${h.percent}%` : h.type === "notChecked" ? "holiday pay not checked" : h.type === "rolledUp" ? `rolled-up holiday at ${h.percent}%` : "holiday rate checked against basic rate";
@@ -194,6 +197,10 @@ export function setupSteps(config: ClientConfig, facts: SetupFacts): SetupStep[]
   }
   return out;
 }
+
+/** Adjustment sheet headings (salary, mileage, uniform...) listed for this client but with no Sage code yet. */
+export const adjustmentHeadingsWithoutCode = (config: ClientConfig) =>
+  [...Object.entries(config.adjustments?.paymentCodes ?? {}), ...Object.entries(config.adjustments?.deductionCodes ?? {})].filter(([label, code]) => label.trim() && !code).map(([label]) => label);
 
 export const readyToGoLive = (steps: SetupStep[]) => steps.length > 0 && steps.every((s) => s.state === "done" || s.state === "skipped");
 export const isLive = (config: ClientConfig) => !config.onboarding || !!config.onboarding.liveAt;

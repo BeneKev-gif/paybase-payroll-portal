@@ -68,6 +68,7 @@ export const toEngineEmployee = (e: typeof employees.$inferSelect): Employee => 
   sortCode: e.sortCode, accountNumber: e.accountNumber, isApprentice: e.isApprentice, apprenticeStartDate: e.apprenticeStartDate,
   startDate: e.startDate, leaveDate: e.leaveDate, holidayBalanceHours: e.holidayBalanceHours,
   sageRef: (e.details as Record<string, string> | null)?.sageRef ?? null,
+  paidBySage: (e.details as Record<string, string> | null)?.inSage === "yes",
   // Bank details that came from a client (typed by them, or emailed in and typed by staff) are used only once the bureau has phoned to confirm.
   bankUnverified: !!e.sortCode && !e.bankVerifiedBy && (String((e.details as Record<string, string> | null)?.addedBy ?? "").includes("(client)") || !!(e.details as Record<string, string> | null)?.bankNeedsPhoneCheck),
 });
@@ -215,14 +216,20 @@ export const summaryRow = z.object({
   niableEarnings: z.number().optional(), employerNic: z.number().optional(), employerPension: z.number().optional(), taxCode: z.string().optional(), niCategory: z.string().optional(),
 });
 
-/** Every payroll of the employer this payroll belongs to (just itself when the employer has one payroll). */
-export async function employerPayrolls(db: Ctx["db"], clientId: string) {
+/** The made-up demo client from scripts/seed.ts: kept for demos, never offered as a real client's layout. */
+export const DEMO_CLIENT_ID = "00000000-0000-4000-8000-00000000d3b0";
+
+/**
+ * Every payroll of the employer this payroll belongs to (just itself when the employer has one payroll).
+ * With liveOnly (what a client login may see and switch to), payrolls still being set up are left out.
+ */
+export async function employerPayrolls(db: Ctx["db"], clientId: string, liveOnly = false) {
   const [me] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!me) return [];
   const emp = me.config.employer?.id;
   if (!emp) return [{ id: me.id, name: me.name, payrollName: me.config.payrollName ?? null }];
   const all = await db.select({ id: clients.id, name: clients.name, config: clients.config }).from(clients).orderBy(asc(clients.name));
-  return all.filter((c) => c.config.employer?.id === emp).map((c) => ({ id: c.id, name: c.name, payrollName: c.config.payrollName ?? null }));
+  return all.filter((c) => c.config.employer?.id === emp && (!liveOnly || c.id === clientId || isLive(c.config))).map((c) => ({ id: c.id, name: c.name, payrollName: c.config.payrollName ?? null }));
 }
 
 /** The client's setup proof run, if any (see engine/onboarding). */
@@ -282,7 +289,8 @@ export async function openCalendarRuns(db: Ctx["db"], cls: { id: string; config:
   let opened = 0;
   for (const c of due) {
     const proof = c.config.onboarding?.proofRunId;
-    const existing = (await db.select({ id: payRuns.id, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, payDate: payRuns.payDate }).from(payRuns).where(eq(payRuns.clientId, c.id))).filter((r) => r.id !== proof);
+    const existing = (await db.select({ id: payRuns.id, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, payDate: payRuns.payDate, status: payRuns.status, clientApprovedAt: payRuns.clientApprovedAt }).from(payRuns).where(eq(payRuns.clientId, c.id)))
+      .filter((r) => r.id !== proof).map((r) => ({ ...r, done: r.status === "completed" || !!r.clientApprovedAt }));
     for (const p of periodsToOpen(c.config.payFrequency, c.config.payCalendar!, existing, today)) {
       const id = await calendarRunId(c.id, p.periodStart);
       const res = await db.insert(payRuns).values({ id, clientId: c.id, label: p.label, periodStart: p.periodStart, periodEnd: p.periodEnd, payDate: p.payDate, ...defaultDeadlines(p.payDate, undefined, undefined, c.config.payCalendar!.approveWorkingDays) }).onConflictDoNothing().returning({ id: payRuns.id });

@@ -165,7 +165,8 @@ function SignOffStage({ d, reload, act }: { d: any; reload: () => Promise<void>;
   // Three or more of the same kind become one item with "Sign off all"; the per-person checks stay one by one.
   const byCode = new Map<string, any[]>();
   for (const i of open) byCode.set(i.code, [...(byCode.get(i.code) ?? []), i]);
-  const grouped = [...byCode.entries()].filter(([code, l]) => l.length >= 3 && !ONE_BY_ONE.includes(code) && !LAYOUT_CODES.includes(code));
+  // Only items about people are grouped as "N people": a missing Sage code (one per heading) stays one item each.
+  const grouped = [...byCode.entries()].filter(([code, l]) => l.length >= 3 && !ONE_BY_ONE.includes(code) && !LAYOUT_CODES.includes(code) && l.every((i: any) => i.employeeRef));
   const groupedCodes = new Set(grouped.map(([code]) => code));
   const singles = open.filter((i: any) => !groupedCodes.has(i.code));
   const nameOf = (i: any) => /\(([^)]+)\)/.exec(i.title)?.[1] ?? i.employeeRef ?? i.title;
