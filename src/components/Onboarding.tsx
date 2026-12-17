@@ -73,11 +73,11 @@ export function Onboarding({ client, onChanged }: { client: { id: string; name: 
       case "sage-codes": return (
         <div className="space-y-4 text-sm">
           {ob.lane === "template" && <p className="text-slate-600">Template clients start with our standard numbers. Pay that has no number yet (overtime, bonus, SSP, holiday pay as an amount) stops the payroll if it turns up, so add any this client uses.</p>}
-          <MappingEditor client={client} parts={["codes"]} saveLabel="Save codes" onSaved={refresh} {...(st.state !== "done" ? { tickLabel: "Save, and these match the client's Sage company", onTick: () => act({ action: "tick", step: st.key }) } : {})} />
+          <MappingEditor client={client} parts={["codes"]} saveLabel="Save codes" onSaved={refresh} {...(st.state !== "done" ? { tickLabel: "Save, and these match the client's Sage company", onTick: () => act({ action: "tick", step: st.key }).catch(() => {}) } : {})} />
         </div>);
       case "rules": return (
         <div className="space-y-4 text-sm">
-          <MappingEditor client={client} parts={["rules"]} saveLabel="Save rules" onSaved={refresh} {...(st.state !== "done" ? { tickLabel: "Save, and these are right", onTick: () => act({ action: "tick", step: st.key }) } : {})} />
+          <MappingEditor client={client} parts={["rules"]} saveLabel="Save rules" onSaved={refresh} {...(st.state !== "done" ? { tickLabel: "Save, and these are right", onTick: () => act({ action: "tick", step: st.key }).catch(() => {}) } : {})} />
         </div>);
       case "employees": return (
         <div className="space-y-3 text-sm text-slate-600">
