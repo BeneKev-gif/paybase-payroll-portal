@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { downloadTemplate } from "@/components/template";
 import Link from "next/link";
 import { api, date, dateTime, gbp } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -131,6 +132,12 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
         {!wb ? (
           <>
             <Dropzone accept=".xlsx,.csv" onFiles={(fs) => pick(fs[0])} title="Drop your spreadsheet here, or click to choose it" hint="Excel or CSV, exactly as your system or your manager produces it" />
+            {client.config?.onboarding?.lane === "template" && (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+                <span className="flex-1 text-slate-600">Need this {periodName(client.config?.payFrequency)}'s spreadsheet? Your people are already in it: just add the hours.</span>
+                <button className="btn-ghost" onClick={() => downloadTemplate(client.name, staffList)}>Download your spreadsheet</button>
+              </div>
+            )}
             <p className="text-sm text-slate-500">Late change after you've sent it? Just send the whole sheet again. We keep every version, so nothing is lost.</p>
           </>
         ) : read && (
@@ -139,7 +146,7 @@ function SendHours({ d, onDone, onCancel }: { d: any; onDone: () => Promise<void
               <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${read.lines.length ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}><Tick /></span>
               <div>
                 <div className="font-semibold">{read.lines.length ? `We read your file: ${file?.name}` : `We couldn't find the usual columns in ${file?.name}`}</div>
-                <div className="text-sm text-slate-500">{read.lines.length ? (matching ? "Using the columns you've matched below." : "Same layout as last time, so nothing to set up.") : "Tell us which column is which below. We'll remember it for next time."}</div>
+                <div className="text-sm text-slate-500">{read.lines.length ? (matching ? "Using the columns you've matched below." : "We recognise this layout, so nothing to set up.") : "Tell us which column is which below. We'll remember it for next time."}</div>
                 {!matching && read.lines.length > 0 && <button className="mt-1 text-xs font-semibold text-brand-700 underline" onClick={() => setMatching(true)}>Change which column is which</button>}
               </div>
             </div>
@@ -285,6 +292,10 @@ function SortItems({ d, reload, onResend }: { d: any; reload: () => Promise<void
   const singles = relevant.filter((i: any) => !MISSING_KINDS.some((k) => k.code === i.code));
   const missingOpen = missingGroups.flatMap((g) => g.items).filter(waitingOnClient);
   const things = singles.length + missingGroups.length;
+  // Only claim an area checked out when none of the items on this page are about it.
+  const open = issues.filter((i: any) => i.severity !== "info" && i.status === "open");
+  const hit = (re: RegExp) => open.some((i: any) => re.test(i.code));
+  const checkedOut = [`${people} people`, !hit(/HOURS/) && "hours", !hit(/^HOLIDAY/) && "holiday", !hit(/^NMW/) && "minimum wage"].filter(Boolean) as string[];
   const acceptMissing = async (codes: string[]) => {
     setBusy(true); setErr("");
     try { await api(`/runs/${run.id}/accept-missing`, { json: { codes } }); await reload(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
@@ -300,7 +311,7 @@ function SortItems({ d, reload, onResend }: { d: any; reload: () => Promise<void
       <div className="space-y-4">
         <div>
           <h1 className="text-[26px] font-bold tracking-tight">{relevant.length ? `${things} thing${things > 1 ? "s" : ""} to sort before we run your payroll` : "Nothing to sort: your payroll checked out"}</h1>
-          <p className="mt-1 text-slate-600">Everything else checked out: {people} people, hours, holiday and minimum wage.</p>
+          {checkedOut.length > 0 && <p className="mt-1 text-slate-600">{relevant.length ? "Everything else checked out" : "Checked"}: {checkedOut.join(", ")}.</p>}
         </div>
         {relevant.length > 0 && (
           <div>

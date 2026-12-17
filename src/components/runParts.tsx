@@ -173,14 +173,17 @@ const RECON_LABEL: Record<string, string> = {
 /** Employee-by-employee tie-out: approved data, Sage gross, Sage net, bank file. Problems first. */
 export function ReconciliationTable({ recon }: { recon: any }) {
   const [all, setAll] = useState(false);
-  const bad = recon.rows.filter((r: any) => r.statuses[0] !== "ok");
-  const shown = all ? [...bad, ...recon.rows.filter((r: any) => r.statuses[0] === "ok")] : bad;
+  // A pension opt-out refund is expected (Sage adds it), so it is listed but not counted as a problem.
+  const bad = recon.rows.filter((r: any) => r.statuses.some((s: string) => s !== "ok" && s !== "pension_refund"));
+  const refunds = recon.rows.filter((r: any) => !bad.includes(r) && r.statuses.includes("pension_refund"));
+  const shown = all ? [...bad, ...refunds, ...recon.rows.filter((r: any) => r.statuses[0] === "ok")] : [...bad, ...refunds];
+  const problems = bad.length + recon.unmatchedBankPayments.length;
   const t = recon.totals;
   return (
     <div className="card overflow-hidden">
-      <div className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 ${recon.ok ? "bg-emerald-50" : "bg-amber-50"}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 ${problems === 0 && recon.ok ? "bg-emerald-50" : "bg-amber-50"}`}>
         <div>
-          <div className="font-semibold">{recon.ok ? `All ${recon.rows.length} employees reconcile` : `${bad.length + recon.unmatchedBankPayments.length} item(s) to resolve`}</div>
+          <div className="font-semibold">{problems ? `${problems} ${problems === 1 ? "difference" : "differences"} to resolve` : recon.ok ? `All ${recon.rows.length} people match` : "Bank file total doesn't match Sage take-home"}{refunds.length ? ` · ${refunds.length} pension opt-out refund${refunds.length === 1 ? "" : "s"} added by Sage (expected)` : ""}</div>
           <div className="text-xs text-slate-600 tabular-nums">Approved gross {gbp(t.approvedGross)} · Sage gross {gbp(t.sageGross)} · Sage net {gbp(t.sageNet)}{t.bankTotal !== null && <> · Bank file {gbp(t.bankTotal)}</>}</div>
         </div>
         <button className="btn-ghost text-xs" onClick={() => setAll(!all)}>{all ? "Show problems only" : "Show all employees"}</button>

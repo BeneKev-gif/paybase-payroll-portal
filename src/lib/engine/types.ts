@@ -56,6 +56,14 @@ export interface ColumnMapping {
   /** Pay types paid as holiday hours. Not set: any pay type whose name mentions holiday or annual leave. */
   holidayPayTypes?: string[];
   /** Rows whose employeeRef cell matches nothing numeric/alphanumeric are skipped (totals rows etc.). */
+  /** Use the site column's own text as the site (the standard template). Otherwise the text is matched against siteRules. */
+  siteFromColumn?: boolean;
+  /**
+   * Columns staff have seen in the client's file and chosen not to use. Once this list exists (set when the layout is
+   * checked against a sample file, or by the standard template), any OTHER column holding figures stops the payroll
+   * for a person to look at, so a new or renamed column is never silently left out of pay.
+   */
+  ignoredColumns?: string[];
 }
 
 /** Sage payment reference per site and pay element. */
@@ -78,6 +86,8 @@ export interface ClientConfig {
   requiredDetails?: string[];
   clientName: string;
   payFrequency: "weekly" | "fortnightly" | "four-weekly" | "monthly";
+  /** First period and pay date; later payrolls open by themselves from the frequency (engine/payCalendar). */
+  payCalendar?: import("./payCalendar").PayCalendar;
   mapping: ColumnMapping;
   paymentRefs: PaymentRefTable;
   holidayRule: HolidayRule;
@@ -92,6 +102,39 @@ export interface ClientConfig {
   sageEmployeeRef?: "employeeNumber" | "sageReference";
   /** Include the £ sign in the Sage Rate column (legacy behaviour). Default false. */
   sageRateWithPoundSign?: boolean;
+  /**
+   * The employer this payroll belongs to. One employer can have several payrolls (weekly, four-weekly, two monthly...),
+   * each set up as its own client record with its own people, layout, codes, rules and cut-off, because Sage 50 gives
+   * each employee one pay frequency. Their client login sees all of the employer's payrolls. Not set: a single payroll.
+   */
+  employer?: { id: string; name: string };
+  /** This payroll's name within the employer, e.g. "Weekly staff" or "Monthly salaried". */
+  payrollName?: string;
+  /** Setting up a new client (see engine/onboarding). Clients set up before this existed have none and count as live. */
+  onboarding?: OnboardingState;
+}
+
+/** How a client sends their payroll: our standard template, their own layout matched once, or a layout that needs new code. */
+export type Lane = "template" | "mapped" | "custom";
+
+export interface StepTick { by: string; at: string; note?: string; skipped?: boolean }
+
+export interface OnboardingState {
+  lane: Lane;
+  startedAt: string;
+  startedBy: string;
+  contactName?: string;
+  contactEmail?: string;
+  /** Steps a person confirmed (or skipped with a reason). Steps the portal can see for itself are not stored. */
+  ticks: Record<string, StepTick>;
+  /** A past payroll put through the portal and compared with what Sage produced. Never shown to the client, never paid. */
+  proofRunId?: string;
+  /** Name of the client whose file layout this one started from (a copy, not a link). */
+  layoutFrom?: string;
+  /** Custom lane only: what needs building and the setup fee agreed. */
+  custom?: { description?: string; fee?: number };
+  liveAt?: string;
+  liveBy?: string;
 }
 
 /** One normalised input row (one employee at one site). */
@@ -163,6 +206,8 @@ export interface Employee {
   sageRef?: string | null;
   /** Bank details came from the client and nobody at the bureau has confirmed them with the employee yet. */
   bankUnverified?: boolean;
+  /** Already on the client's Sage payroll (loaded from a Sage report or a past payroll Sage paid): Sage holds their bank and HMRC details. */
+  paidBySage?: boolean;
 }
 
 export type Severity = "blocker" | "warning" | "info";

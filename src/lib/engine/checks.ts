@@ -164,7 +164,9 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
         title: `No Sage employee reference for ${ref} (${name})`, detail: "This client's Sage numbers people differently from the client's files. Load a Sage report showing both numbers, or add Sage's reference on the person's record." });
       if (!emp.niNumber) issues.push({ code: "MISSING_NI", severity: required.includes("niNumber") ? "warning" : "info", clearableBy: "client", employeeRef: ref, title: `No NI number for ${ref} (${name})`, detail: "Payroll can run, but HMRC needs the NI number. Please supply it." });
       else if (!/^[A-CEGHJ-PR-TW-Z]{2}\d{6}[A-D]$/i.test(emp.niNumber.replace(/\s/g, ""))) issues.push({ code: "BAD_NI", severity: "warning", clearableBy: "client", employeeRef: ref, title: `NI number for ${ref} looks wrong`, detail: `"${emp.niNumber}" is not a valid NI number format.` });
-      if (!emp.sortCode || !emp.accountNumber) issues.push({ code: "MISSING_BANK", severity: "blocker", clearableBy: "bureau", employeeRef: ref, title: `No bank details for ${ref} (${name})`, detail: "The employee cannot be paid by BACS. Bank details must be verified by the bureau before they are used." });
+      // Someone Sage already pays has their bank details in Sage (the bank file comes from Sage), so none are needed here.
+      if ((!emp.sortCode || !emp.accountNumber) && emp.paidBySage) { /* held in Sage */ }
+      else if (!emp.sortCode || !emp.accountNumber) issues.push({ code: "MISSING_BANK", severity: "blocker", clearableBy: "bureau", employeeRef: ref, title: `No bank details for ${ref} (${name})`, detail: "The employee cannot be paid by BACS. Bank details must be verified by the bureau before they are used." });
       else {
         const sc = emp.sortCode.replace(/\D/g, ""), acc = emp.accountNumber.replace(/\D/g, "");
         if (sc.length !== 6 || acc.length !== 8) issues.push({ code: "BAD_BANK_FORMAT", severity: "blocker", clearableBy: "bureau", employeeRef: ref,
@@ -172,7 +174,9 @@ export function runChecks(lines: PayLine[], ctx: CheckContext): Issue[] {
         else if (emp.bankUnverified) issues.push({ code: "BANK_UNVERIFIED", severity: "blocker", clearableBy: "bureau", employeeRef: ref,
           title: `Confirm bank details for ${name}`, detail: "Supplied through the portal, not yet confirmed with the employee. Call them on a number you already hold before paying (stops payment-diversion fraud)." });
       }
-      if (!emp.dateOfBirth) issues.push({ code: "MISSING_DOB", severity: required.includes("dateOfBirth") ? "warning" : "info", clearableBy: "client", employeeRef: ref, title: `No date of birth for ${ref} (${name})`, detail: "Needed to check the correct minimum wage band and for pension assessment." });
+      if (!emp.dateOfBirth) issues.push(emp.paidBySage
+        ? { code: "MISSING_DOB", severity: "info", clearableBy: "bureau", employeeRef: ref, title: `No date of birth for ${ref} (${name}) in the portal`, detail: "Sage holds it. Load Sage's Employee Details report on the client's People page so minimum wage is checked at the right age band (until then they're taken as 21 or over)." }
+        : { code: "MISSING_DOB", severity: required.includes("dateOfBirth") ? "warning" : "info", clearableBy: "client", employeeRef: ref, title: `No date of birth for ${ref} (${name})`, detail: "Needed to check the correct minimum wage band and for pension assessment." });
       if (emp.leaveDate && emp.leaveDate < ctx.periodStart) issues.push({ code: "LEAVER_PAID", severity: "warning", clearableBy: "client", employeeRef: ref, rowNumbers: rows, title: `${ref} (${name}) left on ${emp.leaveDate}`, detail: "This employee has a leaving date before this pay period but has pay in this file." });
     }
 

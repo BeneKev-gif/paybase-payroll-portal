@@ -5,7 +5,9 @@ import { type Ctx } from "@/server/context";
 import { canAccessClient } from "@/server/auth";
 import { clients, employees, payRuns, issues, documents, auditLog, type RunStatus } from "@/server/db/schema";
 import { type PayLine, canonicalRef, evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, lineGross, reconcile, type Employee, type PaymentSummaryRow } from "@/lib/engine";
-import { missedRun } from "@/lib/engine/employeeInfo";
+import { cutoffAt, missedRun, ukMidnight } from "@/lib/engine/employeeInfo";
+import { workingDaysBefore } from "@/lib/engine/bankHolidays";
+import { isLive, periodsToOpen } from "@/lib/engine";
 
 export const audit = (ctx: Pick<Ctx, "db" | "user">, action: string, ids: { clientId?: string | null; payRunId?: string | null }, detail?: unknown) =>
   ctx.db.insert(auditLog).values({ actor: `${ctx.user.name} (${ctx.user.role})`, action, clientId: ids.clientId ?? null, payRunId: ids.payRunId ?? null, detail: detail ?? null });
@@ -38,6 +40,11 @@ export async function upsertEmployees(db: any, rows: EmployeeRow[]) {
 export async function loadRun(ctx: Ctx, runId: string) {
   const [run] = await ctx.db.select().from(payRuns).where(eq(payRuns.id, runId));
   if (!run || !canAccessClient(ctx.user, run.clientId)) return null;
+  if (ctx.user.role === "client") {
+    // A setup proof run (a past payroll staff replay to check the setup) is never shown to the client.
+    const [cl] = await ctx.db.select({ config: clients.config }).from(clients).where(eq(clients.id, run.clientId));
+    if (cl?.config.onboarding?.proofRunId === run.id) return null;
+  }
   return run as typeof payRuns.$inferSelect;
 }
 
@@ -49,7 +56,9 @@ export async function loadClient(ctx: Ctx, clientId: string) {
 
 /** If this payroll's 48-hour cut-off has passed, a change made now goes into the next payroll: mark it so staff know. */
 export async function lateMark(ctx: Ctx, clientId: string): Promise<{ details: Record<string, string>; late: { payDate: string } | null }> {
-  const runs = await ctx.db.select({ payDate: payRuns.payDate, status: payRuns.status }).from(payRuns).where(eq(payRuns.clientId, clientId));
+  const proof = await proofRunId(ctx, clientId);
+  // The setup proof run replays a past payroll and is never paid, so it is never a payroll a change could miss.
+  const runs = (await ctx.db.select({ id: payRuns.id, payDate: payRuns.payDate, status: payRuns.status }).from(payRuns).where(eq(payRuns.clientId, clientId))).filter((r) => r.id !== proof);
   const r = missedRun(runs as { payDate: string; status: string }[]);
   return r ? { details: { afterCutoffOf: r.payDate }, late: { payDate: r.payDate } } : { details: {}, late: null };
 }
@@ -59,6 +68,7 @@ export const toEngineEmployee = (e: typeof employees.$inferSelect): Employee => 
   sortCode: e.sortCode, accountNumber: e.accountNumber, isApprentice: e.isApprentice, apprenticeStartDate: e.apprenticeStartDate,
   startDate: e.startDate, leaveDate: e.leaveDate, holidayBalanceHours: e.holidayBalanceHours,
   sageRef: (e.details as Record<string, string> | null)?.sageRef ?? null,
+  paidBySage: (e.details as Record<string, string> | null)?.inSage === "yes",
   // Bank details that came from a client (typed by them, or emailed in and typed by staff) are used only once the bureau has phoned to confirm.
   bankUnverified: !!e.sortCode && !e.bankVerifiedBy && (String((e.details as Record<string, string> | null)?.addedBy ?? "").includes("(client)") || !!(e.details as Record<string, string> | null)?.bankNeedsPhoneCheck),
 });
@@ -100,10 +110,14 @@ export const sageEmployeeInput = z.object({
   sageRef: z.string().nullable().optional(),
 });
 
-/** Default deadlines: hours due 4 days before pay day at 12:00, approval the day before at 15:00 (UK time, winter offset). */
-export function defaultDeadlines(payDate: string, dataDueAt?: string, approveBy?: string) {
-  const at = (days: number, hh: string) => { const d = new Date(`${payDate}T${hh}:00Z`); d.setUTCDate(d.getUTCDate() - days); return d; };
-  return { dataDueAt: dataDueAt ? new Date(dataDueAt) : at(4, "12:00"), approveBy: approveBy ? new Date(approveBy) : at(1, "15:00") };
+/**
+ * Default deadlines. Hours and changes: Kevin's rule, 48 working hours before pay day (the same cut-off that sends late
+ * changes to the next payroll). Client approval: 3pm UK time, `approveWorkingDays` working days before pay day
+ * (set per payroll on its pay calendar, default 1), skipping weekends and bank holidays.
+ */
+export function defaultDeadlines(payDate: string, dataDueAt?: string, approveBy?: string, approveWorkingDays = 1) {
+  const approveDay = workingDaysBefore(payDate, approveWorkingDays);
+  return { dataDueAt: dataDueAt ? new Date(dataDueAt) : cutoffAt(payDate), approveBy: approveBy ? new Date(approveBy) : new Date(ukMidnight(approveDay) + 15 * 3600e3) };
 }
 
 /**
@@ -202,12 +216,36 @@ export const summaryRow = z.object({
   niableEarnings: z.number().optional(), employerNic: z.number().optional(), employerPension: z.number().optional(), taxCode: z.string().optional(), niCategory: z.string().optional(),
 });
 
+/** The made-up demo client from scripts/seed.ts: kept for demos, never offered as a real client's layout. */
+export const DEMO_CLIENT_ID = "00000000-0000-4000-8000-00000000d3b0";
+
+/**
+ * Every payroll of the employer this payroll belongs to (just itself when the employer has one payroll).
+ * With liveOnly (what a client login may see and switch to), payrolls still being set up are left out.
+ */
+export async function employerPayrolls(db: Ctx["db"], clientId: string, liveOnly = false) {
+  const [me] = await db.select().from(clients).where(eq(clients.id, clientId));
+  if (!me) return [];
+  const emp = me.config.employer?.id;
+  if (!emp) return [{ id: me.id, name: me.name, payrollName: me.config.payrollName ?? null }];
+  const all = await db.select({ id: clients.id, name: clients.name, config: clients.config }).from(clients).orderBy(asc(clients.name));
+  return all.filter((c) => c.config.employer?.id === emp && (!liveOnly || c.id === clientId || isLive(c.config))).map((c) => ({ id: c.id, name: c.name, payrollName: c.config.payrollName ?? null }));
+}
+
+/** The client's setup proof run, if any (see engine/onboarding). */
+export async function proofRunId(ctx: Pick<Ctx, "db">, clientId: string) {
+  const [cl] = await ctx.db.select({ config: clients.config }).from(clients).where(eq(clients.id, clientId));
+  return cl?.config.onboarding?.proofRunId ?? null;
+}
+
 // ---------- Checklist ----------
 export async function checklistFor(ctx: Ctx, run: typeof payRuns.$inferSelect) {
   const iss = await currentIssues(ctx, run);
   const docs = await ctx.db.select().from(documents).where(eq(documents.payRunId, run.id));
   const [prev] = await ctx.db.select().from(payRuns).where(and(eq(payRuns.clientId, run.clientId))).orderBy(desc(payRuns.payDate));
-  const previous = (await ctx.db.select().from(payRuns).where(eq(payRuns.clientId, run.clientId)).orderBy(desc(payRuns.payDate))).find((r: any) => r.payDate < run.payDate);
+  const proofId = await proofRunId(ctx, run.clientId);
+  // The setup proof run is a replay of a past payroll, never finalised: it isn't "the previous payroll".
+  const previous = (await ctx.db.select().from(payRuns).where(eq(payRuns.clientId, run.clientId)).orderBy(desc(payRuns.payDate))).find((r: any) => r.payDate < run.payDate && r.id !== proofId);
   const ssp = run.totals ? (run.lines ?? []).reduce((a, l) => a + l.ssp, 0) : 0;
   const state = evaluateChecklist({
     previousRunFinalised: previous ? previous.status === "completed" : true,
@@ -231,4 +269,36 @@ export async function checklistFor(ctx: Ctx, run: typeof payRuns.$inferSelect) {
   }, run.checklistManual);
   void prev;
   return CHECKLIST_V6.map((d) => ({ ...d, ...state.find((s) => s.id === d.id)! }));
+}
+
+/** Same id for the same client and period, so two requests opening the same payroll at once make one run, not two. */
+async function calendarRunId(clientId: string, periodStart: string) {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`paycal:${clientId}:${periodStart}`)));
+  const x = [...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-5${x.slice(13, 16)}-a${x.slice(17, 20)}-${x.slice(20, 32)}`;
+}
+
+/**
+ * Opens any payroll a live client's pay calendar says should be open by now (see engine/payCalendar):
+ * the next payroll is always open, so the client always has somewhere to send hours. Run whenever runs are listed.
+ */
+export async function openCalendarRuns(db: Ctx["db"], cls: { id: string; config: import("@/lib/engine").ClientConfig }[]) {
+  const due = cls.filter((c) => c.config.payCalendar && isLive(c.config));
+  if (!due.length) return 0;
+  const today = new Date().toISOString().slice(0, 10);
+  let opened = 0;
+  for (const c of due) {
+    const proof = c.config.onboarding?.proofRunId;
+    const existing = (await db.select({ id: payRuns.id, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, payDate: payRuns.payDate, status: payRuns.status, clientApprovedAt: payRuns.clientApprovedAt }).from(payRuns).where(eq(payRuns.clientId, c.id)))
+      .filter((r) => r.id !== proof).map((r) => ({ ...r, done: r.status === "completed" || !!r.clientApprovedAt }));
+    for (const p of periodsToOpen(c.config.payFrequency, c.config.payCalendar!, existing, today)) {
+      const id = await calendarRunId(c.id, p.periodStart);
+      const res = await db.insert(payRuns).values({ id, clientId: c.id, label: p.label, periodStart: p.periodStart, periodEnd: p.periodEnd, payDate: p.payDate, ...defaultDeadlines(p.payDate, undefined, undefined, c.config.payCalendar!.approveWorkingDays) }).onConflictDoNothing().returning({ id: payRuns.id });
+      if (res.length) {
+        opened++;
+        await db.insert(auditLog).values({ actor: "Pay calendar", action: "Pay run opened by the pay calendar", clientId: c.id, payRunId: id, detail: p });
+      }
+    }
+  }
+  return opened;
 }

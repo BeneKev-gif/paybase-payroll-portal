@@ -4,7 +4,13 @@ import { cookies } from "next/headers";
 
 export { hashPassword, verifyPassword } from "./password";
 
-export interface SessionUser { id: string; name: string; email: string; role: "staff" | "client"; clientId: string | null }
+export interface SessionUser {
+  id: string; name: string; email: string; role: "staff" | "client";
+  /** For a client login: the payroll they are looking at now. Access is to this one payroll only. */
+  clientId: string | null;
+  /** For a client login whose employer has several payrolls: all of them, to switch between. */
+  payrolls?: { id: string; name: string }[];
+}
 
 const COOKIE = "pb_session";
 const key = (secret: string) => new TextEncoder().encode(secret);

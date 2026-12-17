@@ -5,14 +5,17 @@ import Link from "next/link";
 import { api, date, gbp } from "@/lib/api";
 import { STEPS } from "@/lib/status";
 import { StatusPill } from "@/components/ui";
+import { NewClient } from "@/components/NewClient";
+import { LANES } from "@/lib/engine/onboarding";
 
 interface Run { id: string; clientId: string; clientName: string; label: string; status: string; payDate: string; totals: { gross: number; employees: number } | null }
-interface ClientRow { id: string; name: string; payFrequency: string; latestRun: Run | null }
+interface ClientRow { id: string; name: string; payFrequency: string; latestRun: Run | null; setup: { lane: string } | null }
 
 export function StaffDashboard() {
   const [data, setData] = useState<{ runs: Run[]; openRequests: number } | null>(null);
   const [clients, setClients] = useState<ClientRow[]>([]);
-  useEffect(() => { api("/dashboard").then(setData); api("/clients").then(setClients); }, []);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => { api("/dashboard").then(setData); api("/clients").then(setClients); if (new URLSearchParams(window.location.search).get("new")) setAdding(true); }, []);
   if (!data) return null;
   const active = data.runs.filter((r) => r.status !== "completed");
   const needsUs = active.filter((r) => ["bureau_review", "approved_for_processing", "processing"].includes(r.status));
@@ -20,11 +23,13 @@ export function StaffDashboard() {
   const dueSoon = active.filter((r) => r.payDate <= new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10));
   return (
     <div className="space-y-8">
+      {adding && <NewClient onClose={() => setAdding(false)} />}
       <div className="flex items-end justify-between">
         <div>
           <h1 className="text-2xl font-bold">Clients and pay runs</h1>
           <p className="text-slate-500">{active.length} payrolls in progress, {needsUs.length} need the bureau, {dueSoon.length} pay within 5 days.</p>
         </div>
+        <button className="btn-primary" onClick={() => setAdding(true)}>Set up a new client</button>
       </div>
       <div className="grid gap-4 md:grid-cols-4">
         <div className="card p-5"><div className="label">Needs the bureau</div><div className="text-3xl font-bold text-violet-700">{needsUs.length}</div></div>
@@ -65,11 +70,11 @@ export function StaffDashboard() {
             <tbody className="divide-y divide-slate-100">
               {clients.map((c) => (
                 <tr key={c.id} className="hover:bg-slate-50">
-                  <td className="td font-semibold">{c.name}</td>
+                  <td className="td font-semibold">{c.name}{c.setup && <span className="pill ml-2 bg-amber-100 text-amber-800">Setting up · {LANES.find((l) => l.key === c.setup!.lane)?.short}</span>}</td>
                   <td className="td capitalize">{c.payFrequency}</td>
                   <td className="td">{c.latestRun ? `${c.latestRun.label} · pays ${date(c.latestRun.payDate)}` : "–"}</td>
                   <td className="td">{c.latestRun && <StatusPill status={c.latestRun.status} />}</td>
-                  <td className="td text-right"><Link className="text-sm font-semibold text-brand-600" href={`/clients/${c.id}`}>Open</Link></td>
+                  <td className="td text-right"><Link className="text-sm font-semibold text-brand-600" href={`/clients/${c.id}`}>{c.setup ? "Continue setup" : "Open"}</Link></td>
                 </tr>
               ))}
             </tbody>
