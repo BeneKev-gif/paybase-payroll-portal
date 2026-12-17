@@ -19,7 +19,7 @@ export function StaffToday() {
   const onTrack = items.filter((i) => i.bucket === "on_track");
   const in3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   const payingSoon = new Set(items.filter((i) => i.kind === "run" && i.bucket !== "on_track" && i.payDate && i.payDate <= in3).map((i) => i.runId)).size;
-  const href = (i: Item) => (i.kind === "message" ? `/clients/${i.clientId}/messages` : `/runs/${i.runId}`);
+  const href = (i: Item) => (i.kind === "message" ? `/clients/${i.clientId}/messages` : i.kind === "setup" ? `/clients/${i.clientId}/setup` : `/runs/${i.runId}`);
   return (
     <div className="space-y-6">
       <div>
@@ -61,7 +61,7 @@ export function StaffToday() {
           </div>
         </Column>
       </div>
-      <p className="text-sm text-slate-500">Looking for a client? <Link href="/clients" className="font-semibold text-brand-600">All clients</Link></p>
+      <p className="text-sm text-slate-500">Looking for a client? <Link href="/clients" className="font-semibold text-brand-600">All clients</Link> · New client? <Link href="/clients?new=1" className="font-semibold text-brand-600">Set one up</Link></p>
     </div>
   );
 }

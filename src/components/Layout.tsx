@@ -48,7 +48,12 @@ export function Layout({ children }: { children: ReactNode }) {
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-6 px-6 py-3.5">
           <div className="flex items-center gap-3">
             <Logo dark={staff} />
-            <span className={`border-l pl-3 text-sm ${staff ? "border-white/20 text-teal-100/80" : "border-slate-200 text-slate-600"}`}>{staff ? (BUREAU_NAME || "Payroll bureau") : clientName}</span>
+            {!staff && user?.payrolls && user.payrolls.length > 1 ? (
+              <select className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-700" value={user.clientId ?? ""} title="Your payrolls"
+                onChange={async (e) => { const u = await api("/switch-payroll", { json: { clientId: e.target.value } }); setUser(u); router.push("/"); }}>
+                {user.payrolls.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            ) : <span className={`border-l pl-3 text-sm ${staff ? "border-white/20 text-teal-100/80" : "border-slate-200 text-slate-600"}`}>{staff ? (BUREAU_NAME || "Payroll bureau") : clientName}</span>}
           </div>
           <nav className="flex flex-grow flex-wrap gap-1">
             <NavLink href="/" end className={link}>{staff ? "Today" : "Home"}</NavLink>

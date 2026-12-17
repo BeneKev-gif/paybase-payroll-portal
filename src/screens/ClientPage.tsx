@@ -8,13 +8,16 @@ import { useSession } from "@/lib/session";
 import { Empty, Modal, StatusPill, Tabs } from "@/components/ui";
 import { Messages } from "@/components/Messages";
 import { MappingEditor } from "@/components/MappingEditor";
+import { PayCalendar } from "@/components/PayCalendar";
 import { AddStarter } from "@/components/AddStarter";
 import { EditEmployee } from "@/components/EditEmployee";
 import { cutoffAt, missedRun, missingEmployeeInfo, requiredDetails, type InfoField } from "@/lib/engine/employeeInfo";
 import { dayLong, dueShort } from "@/components/journey";
 import { EmployeeImport } from "@/components/EmployeeImport";
+import { Onboarding } from "@/components/Onboarding";
+import { LANES } from "@/lib/engine/onboarding";
 
-type T = "runs" | "employees" | "mapping" | "messages" | "invoices";
+type T = "setup" | "runs" | "employees" | "mapping" | "messages" | "invoices";
 
 export function ClientPage() {
   const { id, tab } = useParams<{ id: string; tab?: string }>();
@@ -22,11 +25,15 @@ export function ClientPage() {
   const { user } = useSession();
   const staff = user?.role === "staff";
   const [client, setClient] = useState<any>(null);
-  const t = (tab as T) ?? "runs";
   const load = () => api(`/clients/${id}`).then(setClient);
   useEffect(() => { load(); }, [id]);
   if (!client) return null;
+  const ob = client.config.onboarding;
+  const settingUp = staff && ob && !ob.liveAt;
+  // A client still being set up opens on its Setup page.
+  const t = (tab as T) ?? (settingUp ? "setup" : "runs");
   const tabs: { key: T; label: string }[] = [
+    ...(staff && ob ? [{ key: "setup" as T, label: settingUp ? "Setup" : "Setup (live)" }] : []),
     { key: "runs" as T, label: staff ? "Pay runs" : "Pay history" },
     { key: "employees", label: "Employees" },
     ...(staff ? [{ key: "mapping" as T, label: "Report mapping and rules" }] : []),
@@ -36,10 +43,12 @@ export function ClientPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">{client.name}</h1><p className="text-sm capitalize text-slate-500">{client.config.payFrequency} payroll</p></div>
+        <div><h1 className="text-2xl font-bold">{client.name}</h1><p className="text-sm text-slate-500"><span className="capitalize">{client.config.payFrequency}</span> payroll{staff && ob ? ` · ${LANES.find((l) => l.key === ob.lane)?.name.toLowerCase()}` : ""}</p></div>
+        {settingUp && <span className="pill bg-amber-100 text-amber-800">Setting up: not live yet</span>}
       </div>
       <Tabs value={t} onChange={(k) => router.push(`/clients/${id}/${k}`)} tabs={tabs} />
-      {t === "runs" && <Runs clientId={client.id} staff={!!staff} />}
+      {t === "setup" && staff && <Onboarding client={client} onChanged={load} />}
+      {t === "runs" && <Runs client={client} staff={!!staff} onConfigChanged={load} />}
       {t === "employees" && <Employees clientId={client.id} staff={!!staff} savedMap={client.config?.starterColumns} required={requiredDetails(client.config)} onConfigChanged={load} />}
       {t === "mapping" && staff && <MappingEditor client={client} onSaved={load} />}
       {t === "messages" && <Messages clientId={client.id} />}
@@ -48,7 +57,8 @@ export function ClientPage() {
   );
 }
 
-function Runs({ clientId, staff }: { clientId: string; staff: boolean }) {
+function Runs({ client, staff, onConfigChanged }: { client: any; staff: boolean; onConfigChanged: () => void }) {
+  const clientId = client.id;
   const [runs, setRuns] = useState<any[]>([]);
   const [show, setShow] = useState(false);
   const [f, setF] = useState({ label: "", periodStart: "", periodEnd: "", payDate: "" });
@@ -56,12 +66,23 @@ function Runs({ clientId, staff }: { clientId: string; staff: boolean }) {
   useEffect(() => { load(); }, [clientId]);
   return (
     <div className="space-y-4">
-      {staff && <div className="flex justify-end"><button className="btn-primary" onClick={() => setShow(true)}>Open new pay run</button></div>}
+      {staff && (
+        <div className="card space-y-3 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-semibold">Pay calendar</h3>
+              <p className="text-sm text-slate-500">{client.config.payCalendar ? "Each payroll opens by itself. The next one is always open, so the client can send hours." : "Not set: payrolls only open when someone opens them here."}</p>
+            </div>
+            <button className="btn-ghost" onClick={() => setShow(true)}>Open an extra pay run</button>
+          </div>
+          <PayCalendar client={client} onSaved={() => { onConfigChanged(); load(); }} />
+        </div>
+      )}
       {runs.length === 0 ? <Empty>No pay runs yet.</Empty> : (
         <div className="card overflow-hidden">
           <table className="w-full"><thead className="bg-slate-50"><tr><th className="th">Pay run</th><th className="th">Period</th><th className="th">Pay date</th><th className="th">Gross</th><th className="th">Stage</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{runs.map((r) => (
-              <tr key={r.id} className="hover:bg-slate-50"><td className="td font-semibold"><Link href={`/runs/${r.id}`} className="text-brand-700">{r.label}</Link></td><td className="td">{date(r.periodStart)} – {date(r.periodEnd)}</td><td className="td">{date(r.payDate)}</td><td className="td tabular-nums">{gbp(r.totals?.gross)}</td><td className="td"><StatusPill status={r.status} /></td></tr>
+              <tr key={r.id} className="hover:bg-slate-50"><td className="td font-semibold"><Link href={`/runs/${r.id}`} className="text-brand-700">{r.label}</Link>{r.proof && <span className="pill ml-2 bg-slate-100 text-slate-600">Setup check, client can't see it</span>}</td><td className="td">{date(r.periodStart)} – {date(r.periodEnd)}</td><td className="td">{date(r.payDate)}</td><td className="td tabular-nums">{gbp(r.totals?.gross)}</td><td className="td"><StatusPill status={r.status} /></td></tr>
             ))}</tbody></table>
         </div>
       )}

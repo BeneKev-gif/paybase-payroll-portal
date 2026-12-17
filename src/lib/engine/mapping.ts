@@ -70,6 +70,19 @@ export function isHolidayPayType(payType: string, mapping: Pick<ColumnMapping, "
   return /holiday|annual leave/i.test(payType);
 }
 
+/** Headings in the header row that aren't in `known` and have at least one non-zero number below them. */
+export function unexpectedColumns(sheet: Sheet, headerRow: number, known: Set<string>): string[] {
+  const header = sheet[headerRow] ?? [];
+  const out: string[] = [];
+  header.forEach((h, c) => {
+    const name = String(h ?? "").trim();
+    if (!name || known.has(normHeader(name))) return;
+    const hasFigures = sheet.slice(headerRow + 1).some((row) => { const v = parseNumber(row?.[c]); return !Number.isNaN(v) && v !== 0 && typeof row?.[c] !== "boolean"; });
+    if (hasFigures) out.push(name);
+  });
+  return out;
+}
+
 export interface MapResult { lines: PayLine[]; issues: Issue[]; headerRow: number }
 
 /** Applies a saved mapping to a sheet, producing normalised pay lines plus any structural issues. */
@@ -108,6 +121,14 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
       title: noRef ? "This file isn't in the usual layout" : `${missing.length === 1 ? "A usual column isn't" : `${missing.length} usual columns aren't`} in this file`,
       detail: `Not found: ${missing.map(([f, n]) => `${label(f).replace(/ \(.*\)$/, "")} ("${n}")`).join(", ")}. If the layout has changed, open the file and match its columns.` });
   }
+  // A column nobody has matched or set aside, with figures in it, may be pay we would otherwise leave out: stop and ask.
+  if (mapping.ignoredColumns) {
+    const known = new Set([...Object.values(mapping.columns), ...mapping.ignoredColumns].filter(Boolean).map((h) => normHeader(h)));
+    const unknown = unexpectedColumns(sheet, headerRow, known);
+    if (unknown.length) issues.push({ code: "NEW_COLUMN", severity: "blocker", clearableBy: "bureau",
+      title: unknown.length === 1 ? `New column in this file: "${unknown[0]}"` : `${unknown.length} new columns in this file`,
+      detail: `${unknown.length === 1 ? `"${unknown[0]}" has figures in it but isn't` : `${unknown.map((u) => `"${u}"`).join(", ")} have figures in them but aren't`} part of this client's saved layout, so nothing in ${unknown.length === 1 ? "it" : "them"} has been paid. Match ${unknown.length === 1 ? "it" : "each"} to a pay field, or mark ${unknown.length === 1 ? "it" : "them"} as not used, then read the file again.` });
+  }
   const get = (row: Cell[], f: InputField) => (colIndex[f] === undefined ? undefined : row[colIndex[f]!]);
   const num = (row: Cell[], f: InputField, rowNumber: number) => {
     const v = parseNumber(get(row, f));
@@ -136,7 +157,8 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
     if (!ref || !/^[A-Za-z0-9-]+$/.test(ref) || /^total$/i.test(ref)) continue; // blank or totals row
     const rowNumber = r + 1;
     const siteText = String(get(row, "site") ?? get(row, "comment") ?? "");
-    const rule = mapping.siteRules.find((s) => siteText.toUpperCase().includes(s.contains.toUpperCase()));
+    const rule = mapping.siteRules.find((s) => s.contains && siteText.toUpperCase().includes(s.contains.toUpperCase()));
+    const siteCell = mapping.siteFromColumn ? String(get(row, "site") ?? "").trim().replace(/\s+/g, " ") : "";
     // A pay type column (e.g. "Pay Level": Day Guard, Night Guard, Holiday) decides the Sage code instead of the site.
     // Each pay type becomes its own row in the Sage payment code table; pay types that mention holiday are holiday hours.
     const payType = colIndex.payType !== undefined ? String(get(row, "payType") ?? "").trim().replace(/\s+/g, " ") : "";
@@ -147,7 +169,7 @@ export function applyMapping(sheet: Sheet, mapping: ColumnMapping): MapResult {
       rowNumber,
       employeeRef: ref,
       ...names(row),
-      site: payType || (rule ? rule.site : mapping.defaultSite),
+      site: payType || siteCell || (rule ? rule.site : mapping.defaultSite),
       comment: String(get(row, "comment") ?? "").trim(),
       basicHours: isHoliday ? 0 : hours,
       basicRate: isHoliday ? 0 : rate,
