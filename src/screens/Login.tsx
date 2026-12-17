@@ -20,7 +20,7 @@ export function Login() {
           <h1 className="text-4xl font-bold leading-tight">Payroll, checked before it's run.</h1>
           <p className="mt-4 max-w-md text-white/70">Upload your hours, fix anything we flag, and follow every step through to payday. Minimum wage, missing details and holiday pay are checked automatically.</p>
         </div>
-        <p className="text-xs text-white/50">Your data is encrypted and stored in the UK and EU.</p>
+        <p className="text-xs text-white/50">Your data is encrypted and stored in the EU.</p>
       </div>
       <div className="flex items-center justify-center p-8">
         <form className="w-full max-w-sm space-y-4" onSubmit={async (e) => {
