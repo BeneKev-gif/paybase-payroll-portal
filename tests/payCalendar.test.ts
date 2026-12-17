@@ -37,7 +37,7 @@ describe("pay calendar", () => {
     expect(periodsToOpen("weekly", c, [{ periodStart: "2026-11-23", periodEnd: "2026-11-29", payDate: "2026-12-04" }], "2026-12-04")).toEqual([]);
     expect(periodsToOpen("weekly", c, [{ periodStart: "2026-11-23", periodEnd: "2026-11-29", payDate: "2026-12-04" }], "2026-12-05").map((p) => p.payDate)).toEqual(["2026-12-11"]);
     // Nobody looked for three weeks: the missed ones open too.
-    expect(periodsToOpen("weekly", c, [{ periodStart: "2026-11-23", periodEnd: "2026-11-29", payDate: "2026-12-04" }], "2026-12-20").map((p) => p.payDate)).toEqual(["2026-12-11", "2026-12-18", "2026-12-25"]);
+    expect(periodsToOpen("weekly", c, [{ periodStart: "2026-11-23", periodEnd: "2026-11-29", payDate: "2026-12-04" }], "2026-12-20").map((p) => p.payDate)).toEqual(["2026-12-11", "2026-12-18", "2026-12-24"]); // Christmas Day pay moves to the 24th
     // A payroll staff opened by hand for the same period isn't opened twice.
     expect(periodsToOpen("weekly", c, [{ periodStart: "2026-11-23", periodEnd: "2026-11-29", payDate: "2026-12-03" }], "2026-12-01")).toEqual([]);
     // Nor one that overlaps a hand-opened payroll on a different cycle.

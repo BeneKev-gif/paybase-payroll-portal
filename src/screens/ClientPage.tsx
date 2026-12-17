@@ -111,7 +111,7 @@ function Employees({ clientId, staff, savedMap, required, onConfigChanged }: { c
   const [runs, setRuns] = useState<any[]>([]);
   const load = () => api(`/clients/${clientId}/employees`).then(setRows);
   useEffect(() => { load(); api(`/clients/${clientId}/runs`).then(setRuns).catch(() => {}); }, [clientId]);
-  const missed = missedRun(runs);
+  const missed = missedRun(runs.filter((r) => !r.proof));
   const today = new Date().toISOString().slice(0, 10);
   const nextPayroll = (r: any) => r.details?.afterCutoffOf && r.details.afterCutoffOf >= today;
   const needs = (r: any) => missingEmployeeInfo(r, today, required).filter((m) => !m.optional);

@@ -5,7 +5,8 @@ import { type Ctx } from "@/server/context";
 import { canAccessClient } from "@/server/auth";
 import { clients, employees, payRuns, issues, documents, auditLog, type RunStatus } from "@/server/db/schema";
 import { type PayLine, canonicalRef, evaluateChecklist, CHECKLIST_V6, round2, parseAnyBankCsv, lineGross, reconcile, type Employee, type PaymentSummaryRow } from "@/lib/engine";
-import { cutoffAt, missedRun } from "@/lib/engine/employeeInfo";
+import { cutoffAt, missedRun, ukMidnight } from "@/lib/engine/employeeInfo";
+import { workingDaysBefore } from "@/lib/engine/bankHolidays";
 import { isLive, periodsToOpen } from "@/lib/engine";
 
 export const audit = (ctx: Pick<Ctx, "db" | "user">, action: string, ids: { clientId?: string | null; payRunId?: string | null }, detail?: unknown) =>
@@ -55,7 +56,9 @@ export async function loadClient(ctx: Ctx, clientId: string) {
 
 /** If this payroll's 48-hour cut-off has passed, a change made now goes into the next payroll: mark it so staff know. */
 export async function lateMark(ctx: Ctx, clientId: string): Promise<{ details: Record<string, string>; late: { payDate: string } | null }> {
-  const runs = await ctx.db.select({ payDate: payRuns.payDate, status: payRuns.status }).from(payRuns).where(eq(payRuns.clientId, clientId));
+  const proof = await proofRunId(ctx, clientId);
+  // The setup proof run replays a past payroll and is never paid, so it is never a payroll a change could miss.
+  const runs = (await ctx.db.select({ id: payRuns.id, payDate: payRuns.payDate, status: payRuns.status }).from(payRuns).where(eq(payRuns.clientId, clientId))).filter((r) => r.id !== proof);
   const r = missedRun(runs as { payDate: string; status: string }[]);
   return r ? { details: { afterCutoffOf: r.payDate }, late: { payDate: r.payDate } } : { details: {}, late: null };
 }
@@ -106,11 +109,14 @@ export const sageEmployeeInput = z.object({
   sageRef: z.string().nullable().optional(),
 });
 
-/** Default deadlines: hours due 4 days before pay day at 12:00, approval the day before at 15:00 (UK time, winter offset). */
-export function defaultDeadlines(payDate: string, dataDueAt?: string, approveBy?: string) {
-  const at = (days: number, hh: string) => { const d = new Date(`${payDate}T${hh}:00Z`); d.setUTCDate(d.getUTCDate() - days); return d; };
-  // Kevin's rule: hours and changes are due 48 working hours before pay day (the same cut-off that sends late changes to the next payroll).
-  return { dataDueAt: dataDueAt ? new Date(dataDueAt) : cutoffAt(payDate), approveBy: approveBy ? new Date(approveBy) : at(1, "15:00") };
+/**
+ * Default deadlines. Hours and changes: Kevin's rule, 48 working hours before pay day (the same cut-off that sends late
+ * changes to the next payroll). Client approval: 3pm UK time, `approveWorkingDays` working days before pay day
+ * (set per payroll on its pay calendar, default 1), skipping weekends and bank holidays.
+ */
+export function defaultDeadlines(payDate: string, dataDueAt?: string, approveBy?: string, approveWorkingDays = 1) {
+  const approveDay = workingDaysBefore(payDate, approveWorkingDays);
+  return { dataDueAt: dataDueAt ? new Date(dataDueAt) : cutoffAt(payDate), approveBy: approveBy ? new Date(approveBy) : new Date(ukMidnight(approveDay) + 15 * 3600e3) };
 }
 
 /**
@@ -279,7 +285,7 @@ export async function openCalendarRuns(db: Ctx["db"], cls: { id: string; config:
     const existing = (await db.select({ id: payRuns.id, periodStart: payRuns.periodStart, periodEnd: payRuns.periodEnd, payDate: payRuns.payDate }).from(payRuns).where(eq(payRuns.clientId, c.id))).filter((r) => r.id !== proof);
     for (const p of periodsToOpen(c.config.payFrequency, c.config.payCalendar!, existing, today)) {
       const id = await calendarRunId(c.id, p.periodStart);
-      const res = await db.insert(payRuns).values({ id, clientId: c.id, label: p.label, periodStart: p.periodStart, periodEnd: p.periodEnd, payDate: p.payDate, ...defaultDeadlines(p.payDate) }).onConflictDoNothing().returning({ id: payRuns.id });
+      const res = await db.insert(payRuns).values({ id, clientId: c.id, label: p.label, periodStart: p.periodStart, periodEnd: p.periodEnd, payDate: p.payDate, ...defaultDeadlines(p.payDate, undefined, undefined, c.config.payCalendar!.approveWorkingDays) }).onConflictDoNothing().returning({ id: payRuns.id });
       if (res.length) {
         opened++;
         await db.insert(auditLog).values({ actor: "Pay calendar", action: "Pay run opened by the pay calendar", clientId: c.id, payRunId: id, detail: p });

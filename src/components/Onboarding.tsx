@@ -19,7 +19,7 @@ interface Setup {
   onboarding: NonNullable<ClientConfig["onboarding"]>;
   steps: SetupStep[];
   ready: boolean;
-  facts: { employees: number; clientLogins: number; payRuns: number };
+  facts: { employees: number; clientLogins: number; payRuns: number; proof: null | { differences: number; people: number; pensionRefunds?: number } };
   proofRun: any;
   logins: { name: string; email: string }[];
 }
@@ -358,7 +358,7 @@ function Proof({ client, s, step, act, onExplain, reload }: { client: { id: stri
       {msg.length > 0 && <ul className="space-y-1 rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200">{msg.map((m, k) => <li key={k}>{m}</li>)}</ul>}
       {p.version > 0 && <p className="text-xs text-slate-500">Want to see what the portal flagged on it? <Link className="font-semibold text-brand-700" href={`/runs/${p.id}`}>Open the proof run</Link></p>}
       {rec && <ReconciliationTable recon={rec} />}
-      {rec && !rec.ok && step.state === "todo" && (
+      {rec && (s.facts.proof?.differences ?? 0) > 0 && step.state === "todo" && (
         <div className="rounded-xl bg-amber-50 p-4 text-amber-900">
           <p>Each difference is either a setup mistake to fix (a wrong code or column: fix it, then drop the client's file again) or something Sage does that the client's file doesn't show. Once every one is understood, accept the proof run with the reason.</p>
           <button className="btn-primary mt-3" onClick={onExplain}>Explain the differences and accept</button>

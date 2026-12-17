@@ -18,8 +18,10 @@ export const GET = route<{ id: string }>("signed-in", async (ctx) => {
 });
 
 export const POST = route<{ id: string }>("staff", async (ctx) => {
+  const cl = await loadClient(ctx, ctx.params.id);
+  if (!cl) return json({ error: "Not found" }, 404);
   const body = z.object({ label: z.string().min(1), periodStart: z.string(), periodEnd: z.string(), payDate: z.string(), dataDueAt: z.string().optional(), approveBy: z.string().optional() }).parse(await ctx.req.json());
-  const [run] = await ctx.db.insert(payRuns).values({ ...body, clientId: ctx.params.id, ...defaultDeadlines(body.payDate, body.dataDueAt, body.approveBy) }).returning();
+  const [run] = await ctx.db.insert(payRuns).values({ ...body, clientId: ctx.params.id, ...defaultDeadlines(body.payDate, body.dataDueAt, body.approveBy, cl.config.payCalendar?.approveWorkingDays) }).returning();
   await audit(ctx, "Pay run created", { clientId: run.clientId, payRunId: run.id }, body);
   return json(run);
 });

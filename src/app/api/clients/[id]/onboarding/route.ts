@@ -23,7 +23,9 @@ async function facts(ctx: Ctx<{ id: string }>, cl: Client): Promise<{ facts: Set
     if (r) {
       const rec = r.reconciliation;
       proof = { uploaded: r.version > 0, compared: !!rec, people: rec?.rows.length ?? 0,
-        differences: rec ? rec.rows.filter((x) => x.statuses[0] !== "ok").length + rec.unmatchedBankPayments.length : 0 };
+        // A pension opt-out refund is Sage adding back what the person paid in: expected, so it isn't a difference to explain.
+        differences: rec ? rec.rows.filter((x) => x.statuses.some((st) => st !== "ok" && st !== "pension_refund")).length + rec.unmatchedBankPayments.length : 0,
+        pensionRefunds: rec ? rec.rows.filter((x) => x.statuses.includes("pension_refund")).length : 0 };
       proofRun = { id: r.id, label: r.label, periodStart: r.periodStart, periodEnd: r.periodEnd, payDate: r.payDate, version: r.version, totals: r.totals, reconciliation: rec, sourceFileName: r.sourceFileName };
     }
   }

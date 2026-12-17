@@ -1,4 +1,5 @@
 import type { ClientConfig } from "./types";
+import { nonWorkingReason, workingDayOnOrBefore } from "./bankHolidays";
 
 /**
  * A client's pay calendar: staff enter the first period and pay date once, and every later payroll
@@ -11,6 +12,8 @@ export interface PayCalendar {
   /** When it was set: periods paid before this day are never opened by the calendar. */
   setAt: string;
   setBy: string;
+  /** The client approves by 3pm this many working days before pay day (default 1), so the bank payment lands in time. */
+  approveWorkingDays?: number;
 }
 
 export interface CalendarPeriod {
@@ -40,11 +43,6 @@ function addMonths(iso: string, n: number, monthEnd: boolean) {
   return fmt(new Date(Date.UTC(y, m, monthEnd ? last : Math.min(d.getUTCDate(), last))));
 }
 
-/** A monthly pay day that lands on a weekend moves to the Friday before. Bank holidays are not known. */
-function weekdayOrFridayBefore(iso: string) {
-  const dow = parse(iso).getUTCDay();
-  return dow === 6 ? addDays(iso, -1) : dow === 0 ? addDays(iso, -2) : iso;
-}
 
 /** HMRC tax week (1-53) and tax month (1-12) of a pay date: the tax year starts on 6 April. */
 export function taxWeek(payDate: string) {
@@ -74,13 +72,15 @@ export function nthPeriod(freq: Freq, cal: PayCalendar, n: number): CalendarPeri
   if (freq === "monthly") {
     periodStart = addMonths(cal.firstPeriodStart, n, false);
     periodEnd = addMonths(cal.firstPeriodEnd, n, isMonthEnd(cal.firstPeriodEnd));
-    payDate = n === 0 ? cal.firstPayDate : weekdayOrFridayBefore(addMonths(cal.firstPayDate, n, isMonthEnd(cal.firstPayDate)));
+    payDate = addMonths(cal.firstPayDate, n, isMonthEnd(cal.firstPayDate));
   } else {
     const step = DAYS[freq] * n;
     periodStart = addDays(cal.firstPeriodStart, step);
     periodEnd = addDays(cal.firstPeriodEnd, step);
     payDate = addDays(cal.firstPayDate, step);
   }
+  // A pay day on a weekend or bank holiday moves to the working day before, when the banks can still pay.
+  payDate = workingDayOnOrBefore(payDate);
   return { n, periodStart, periodEnd, payDate, label: periodLabel(freq, payDate) };
 }
 
@@ -121,5 +121,7 @@ export function calendarProblem(freq: Freq, c: { firstPeriodStart: string; first
   if (freq === "monthly" ? days < 28 || days > 31 : days !== DAYS[freq]) {
     return `A ${freq} period is ${freq === "monthly" ? "28 to 31" : DAYS[freq]} days; this one is ${days}.`;
   }
+  const why = nonWorkingReason(c.firstPayDate);
+  if (why) return `${short(c.firstPayDate)} is ${why}, when the banks can't pay. Enter the pay date staff are actually paid (usually the working day before).`;
   return null;
 }

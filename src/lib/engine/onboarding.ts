@@ -85,7 +85,7 @@ export interface SetupFacts {
   clientLogins: number;
   /** Real (not proof) pay runs. */
   payRuns: number;
-  proof: null | { uploaded: boolean; compared: boolean; differences: number; people: number };
+  proof: null | { uploaded: boolean; compared: boolean; differences: number; people: number; pensionRefunds?: number };
 }
 
 export type StepKey = "custom-fee" | "custom-build" | "layout" | "sage-codes" | "rules" | "employees" | "proof" | "login";
@@ -177,7 +177,7 @@ export function setupSteps(config: ClientConfig, facts: SetupFacts): SetupStep[]
         const clean = !!p?.compared && p.differences === 0;
         const explained = !!p?.compared && p.differences > 0 && !!tk && !tk.skipped;
         const status = !p ? "Not started" : !p.uploaded ? "Proof run opened: add the client's file for a past payroll" : !p.compared ? "Client's file read: add Sage's Payment Summary for the same payroll"
-          : clean ? `All ${p.people} people match Sage to the penny` : explained ? `${p.differences} difference${p.differences === 1 ? "" : "s"}, explained: ${tk!.note}` : `${p.differences} difference${p.differences === 1 ? "" : "s"} from Sage to look at`;
+          : clean ? `All ${p.people} people match Sage to the penny${p.pensionRefunds ? ` (${p.pensionRefunds} only by a pension opt-out refund Sage adds, which is expected)` : ""}` : explained ? `${p.differences} difference${p.differences === 1 ? "" : "s"}, explained: ${tk!.note}` : `${p.differences} difference${p.differences === 1 ? "" : "s"} from Sage to look at`;
         const skipped = !clean && !explained && !!tk?.skipped;
         out.push({ key: k, title: "Proof run against a past payroll", manual: false, skippable: lane === "template",
           why: "Put one past payroll through the portal and compare it with what Sage actually paid. This is what proves the setup before real money depends on it.",

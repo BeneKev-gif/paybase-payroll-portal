@@ -228,7 +228,10 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
   const [msg, setMsg] = useState<string[]>([]);
   const [force, setForce] = useState(false);
   const rec = run.reconciliation;
-  const bad = rec ? rec.rows.filter((r: any) => r.statuses[0] !== "ok").length + rec.unmatchedBankPayments.length : 0;
+  const bad = rec ? rec.rows.filter((r: any) => r.statuses.some((s: string) => s !== "ok" && s !== "pension_refund")).length + rec.unmatchedBankPayments.length : 0;
+  // A bank file the bank may reject (lost leading zeros, wrong total) stops the payroll like a Sage difference does.
+  const bankErrors = (run.bankCheck ?? []).filter((b: any) => b.level === "error");
+  const clean = !!rec?.ok && bankErrors.length === 0;
 
   const [dlErr, setDlErr] = useState("");
   const [view, setView] = useState<string | null>(null);
@@ -339,12 +342,13 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
         <Dropzone multiple accept=".xlsx,.xls,.csv,.txt,.pdf" onFiles={drop} button={busy ? undefined : "Choose files"} title={busy ? "Checking every person…" : "Drag Sage's files here, or press Choose files"} hint="Payment Summary Part 1 (spreadsheet), Part 2, the bank file, and the PDFs the client signs off: payslips and the payment report" />
         {msg.length > 0 && <ul className="mt-3 space-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm text-ink">{msg.map((m, k) => <li key={k}>{m}</li>)}</ul>}
         {rec && (
-          <div className={`mt-4 rounded-xl p-4 text-sm ${rec.ok ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}>
-            <div className="font-semibold">{rec.ok ? `All ${rec.rows.length} people match, to the penny` : `${bad} difference${bad > 1 ? "s" : ""} between Sage and what the client approved`}</div>
+          <div className={`mt-4 rounded-xl p-4 text-sm ${clean ? "bg-emerald-50 text-emerald-900" : bankErrors.length ? "bg-rose-50 text-rose-900" : "bg-amber-50 text-amber-900"}`}>
+            <div className="font-semibold">{bad ? `${bad} difference${bad > 1 ? "s" : ""} between Sage and what the client approved` : rec.ok ? `All ${rec.rows.length} people match, to the penny` : "Sage's take-home doesn't match the bank file"}</div>
+            {bankErrors.length > 0 && <div className="mt-1 font-semibold">The bank file has problems and must be fixed before it goes to the bank. Export it from Sage again without opening it in Excel, then drop it here.</div>}
             <div className="mt-1 tabular-nums">Approved gross {gbp(rec.totals.approvedGross)} {rec.totals.approvedGross === rec.totals.sageGross ? "=" : "≠"} Sage gross {gbp(rec.totals.sageGross)}</div>
             {rec.totals.bankTotal !== null && <div className="tabular-nums">Sage take-home {gbp(rec.totals.sageNet)} {rec.totals.sageNet === rec.totals.bankTotal ? "=" : "≠"} bank file {gbp(rec.totals.bankTotal)}</div>}
             {rec.totals.bankTotal === null && <div>No bank file yet: drop it to check every payment.</div>}
-            {run.bankCheck?.filter((b: any) => b.level !== "ok").map((b: any, k: number) => <div key={k}>{b.message}</div>)}
+            {run.bankCheck?.filter((b: any) => b.level !== "ok").map((b: any, k: number) => <div key={k}>{b.level === "error" ? "✗ " : ""}{b.message}</div>)}
           </div>
         )}
       </div>
@@ -368,11 +372,11 @@ function SageStage({ d, reload, act }: { d: any; reload: () => Promise<void>; ac
           </div>
         ) : <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">No payslips or payment report yet. Drop them in box c to show them here and to {client.name}.</p>}
         <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
-          <button className="btn-go btn-lg" onClick={() => (rec?.ok ? act("send-for-approval") : setForce(true))}>Send to {client.name} for final sign-off</button>
-          <span className="text-sm text-slate-600">{rec?.ok ? "Sage matches to the penny." : rec ? "Sage doesn't match exactly, so you'll be asked for a reason." : "No Sage reports yet, so you'll be asked for a reason (fine for a demo)."}</span>
+          <button className="btn-go btn-lg" onClick={() => (clean ? act("send-for-approval") : setForce(true))}>Send to {client.name} for final sign-off</button>
+          <span className="text-sm text-slate-600">{clean ? "Sage and the bank file match to the penny." : bankErrors.length ? "The bank file has problems, so you'll be asked for a reason." : rec ? "Sage doesn't match exactly, so you'll be asked for a reason." : "No Sage reports yet, so you'll be asked for a reason (fine for a demo)."}</span>
         </div>
       </div>
-      {force && <ReasonModal title="Send without a clean match" help={rec ? "Sage doesn't match what the client approved. Record why it's still right to send it. This goes in the audit trail." : "No Sage reports have been checked, so the client gets no payslips or payment report to review. Record why (for example \"Demo without Sage\"). This goes in the audit trail."} cta="Send for approval" onClose={() => setForce(false)} onSubmit={async (reason) => { await api(`/runs/${run.id}/send-for-approval`, { json: { force: true, reason } }); await reload(); }} />}
+      {force && <ReasonModal title="Send without a clean match" help={bankErrors.length ? `The bank file has problems: ${bankErrors.map((b: any) => b.message).join(" ")} Record why it's still right to send it. This goes in the audit trail.` : rec ? "Sage doesn't match what the client approved. Record why it's still right to send it. This goes in the audit trail." : "No Sage reports have been checked, so the client gets no payslips or payment report to review. Record why (for example \"Demo without Sage\"). This goes in the audit trail."} cta="Send for approval" onClose={() => setForce(false)} onSubmit={async (reason) => { await api(`/runs/${run.id}/send-for-approval`, { json: { force: true, reason } }); await reload(); }} />}
     </>
   );
 }

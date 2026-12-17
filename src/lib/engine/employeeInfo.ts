@@ -2,6 +2,8 @@
  * What we still need for each employee before they can be paid and reported to HMRC properly.
  * Shown to the client on their People page so they can fill gaps before payroll, not during it.
  */
+import { isWorkingDay } from "./bankHolidays";
+
 export interface EmployeeLike {
   dateOfBirth?: string | null; niNumber?: string | null; sortCode?: string | null; accountNumber?: string | null;
   startDate?: string | null; leaveDate?: string | null; details?: Record<string, string> | null;
@@ -47,11 +49,11 @@ function listMissing(e: EmployeeLike, today: string): MissingInfo[] {
 /**
  * Kevin's rule: the final cut-off for hours, changes and new starters is 48 working hours before pay day, i.e. two
  * whole working days (Monday to Friday) are left before pay day. Later changes go in the next payroll.
- * Thursday pay day: due by the end of Monday. Monday pay day: due by the end of Wednesday. Bank holidays aren't counted yet.
+ * Thursday pay day: due by the end of Monday. Monday pay day: due by the end of Wednesday. Bank holidays (England and
+ * Wales) don't count as working days, so a cut-off over Easter or Christmas comes earlier.
  */
 export const CUTOFF_WORKING_DAYS = 2;
 const shiftDay = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const isWorkingDay = (iso: string) => { const w = new Date(`${iso}T00:00:00Z`).getUTCDay(); return w !== 0 && w !== 6; };
 /** The day by whose end hours are due (UK time). */
 export function cutoffDay(payDate: string): string {
   let d = payDate;
